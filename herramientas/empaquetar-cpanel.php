@@ -140,6 +140,21 @@ if (isset($contenidos[$PRIV . 'app/config.php'])) {
 foreach ($contenidos as $dest => $c)
     if (preg_match('/sk-ant-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/', $c)) { fwrite(STDERR, "$dest parece contener una clave. No se arma el paquete.\n"); exit(1); }
 
+/* ---------- Base nueva y vacía (solo instalación nueva) ----------
+   Sin esto, el navegador mostraría los datos de ejemplo de index.html hasta que alguien
+   apretara «Empezar con mis datos». Con un crm.json.php vacío en modo real, la primera
+   carga ya parte sin empresas, contactos, prospectos ni oportunidades. */
+if (!$actualizacion && isset($hay['app/cuentas.php'])) {
+    $cfgDef = null;
+    if ($ref !== null) { $j = shell_exec('git -C ' . escapeshellarg($RAIZ) . ' show ' . escapeshellarg($ref . ':config/config-crm.default.json') . ' 2>/dev/null'); if ($j) $cfgDef = json_decode($j, true); }
+    if (!$cfgDef && is_file("$RAIZ/config/config-crm.default.json")) $cfgDef = json_decode(file_get_contents("$RAIZ/config/config-crm.default.json"), true);
+    $ms = (int) round(microtime(true) * 1000);
+    $vacio = ['v' => 5, 'mode' => 'real', 'lastBackup' => '', 'companies' => [], 'contacts' => [], 'leads' => [], 'opps' => [], 'offers' => [],
+        'activities' => [], 'tasks' => [], 'invoices' => [], 'recepciones' => [], 'plans' => [], 'audit' => [], 'fusiones' => [],
+        'config' => $cfgDef ?: new stdClass(), 'seq' => ['opp' => 0, 'offer' => 0, 'lead' => 0], 'savedAt' => $ms];
+    $contenidos[$PRIV . 'app/datos/crm.json.php'] = "<?php exit; ?>\n" . json_encode(['rev' => 1, 'savedAt' => $ms, 'data' => $vacio], JSON_UNESCAPED_UNICODE);
+}
+
 /* ---------- Cuenta de administrador inicial (opcional) ---------- */
 $claveAdmin = null;
 if ($admin !== null) {

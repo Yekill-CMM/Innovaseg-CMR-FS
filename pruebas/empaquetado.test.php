@@ -47,9 +47,21 @@ if (is_file("$REPO/app/cuentas.php")) {
     chk(in_array('crm-fs-privado/herramientas/cuentas.php', $nombres, true), 'trae la herramienta de cuentas');
 }
 $datos = array_values(array_filter($nombres, function ($n) { return strpos($n, '/datos/') !== false; }));
-chk($datos === ['crm-fs-privado/app/datos/.htaccess'], 'de datos/ solo va su .htaccess: ' . implode(', ', $datos));
+$conCuentas = is_file("$REPO/app/cuentas.php");
+$esperado = $conCuentas ? ['crm-fs-privado/app/datos/.htaccess', 'crm-fs-privado/app/datos/crm.json.php'] : ['crm-fs-privado/app/datos/.htaccess'];
+chk($datos === $esperado, 'de datos/ solo va su .htaccess' . ($conCuentas ? ' y la base nueva vacía' : '') . ': ' . implode(', ', $datos));
+if ($conCuentas) {
+    $base = $zip->getFromName('crm-fs-privado/app/datos/crm.json.php');
+    chk(strpos($base, "<?php exit; ?>\n") === 0, 'la base vacía va protegida como .json.php');
+    $doc = json_decode(substr($base, strlen("<?php exit; ?>\n")));
+    chk(isset($doc->data) && $doc->data->mode === 'real', 'la base parte en modo real (sin datos de ejemplo)');
+    $llenas = [];
+    foreach (['companies', 'contacts', 'leads', 'opps', 'offers', 'activities', 'tasks', 'invoices', 'recepciones', 'plans', 'audit'] as $k) if (!isset($doc->data->$k) || count($doc->data->$k)) $llenas[] = $k;
+    chk(!$llenas, 'la base nueva no trae empresas, contactos, prospectos, oportunidades ni nada más: ' . implode(', ', $llenas));
+    chk(strpos($base, 'Solar Andes') === false && strpos($base, 'Taltal') === false, 'no trae nada de los datos de ejemplo');
+}
 foreach ($nombres as $n) {
-    chk(!preg_match('/\.(db|json|txt|log|lock|tmp)$|\.json\.php$/', $n) || $n === 'LEEME-INSTALACION.txt', "sin bases, JSON ni sueltos: $n");
+    chk(!preg_match('/\.(db|json|txt|log|lock|tmp)$|\.json\.php$/', $n) || $n === 'LEEME-INSTALACION.txt' || $n === 'crm-fs-privado/app/datos/crm.json.php', "sin bases, JSON ni sueltos: $n");
     chk(strpos($n, 'demo') === false && strpos($n, 'empaquetar') === false && strpos($n, 'pruebas/') === false && strpos($n, 'docs/') === false, "sin demo, pruebas ni documentos internos: $n");
 }
 chk($zip->getFromName('crm.innovaseg.cl/index.html') === file_get_contents("$REPO/app/index.html"), 'index.html es el del programa, sin cambios');
@@ -142,6 +154,7 @@ chk($rc === 0, "el paquete de actualización se arma: $out");
 $z2 = glob("$T/dist2/crm-fs-cpanel-actualizacion-*.zip");
 $zip->open($z2[0]);
 chk($zip->locateName('crm-fs-privado/app/config.php') === false, 'la actualización no trae config.php (no pisa la del servidor)');
+chk($zip->locateName('crm-fs-privado/app/datos/crm.json.php') === false && $zip->locateName('crm-fs-privado/app/datos/cuentas.db') === false, 'la actualización no trae nada de datos');
 chk($zip->locateName('crm-fs-privado/app/api.php') !== false, 'la actualización sí trae el código');
 $zip->close();
 

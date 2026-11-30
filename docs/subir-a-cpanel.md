@@ -94,7 +94,9 @@ el archivo -CLAVE-ADMIN.txt junto al zip; ese archivo no se sube al servidor).
 Un zip con --admin trae datos/cuentas.db: úsalo solo para instalar desde cero,
 nunca para actualizar, porque reemplazaría todas las cuentas.
 
-Si el zip no trae la cuenta, créala en el servidor.
+Si el zip no trae la cuenta, créala en el servidor. Sin Terminal: crea un archivo
+vacío crm-fs-privado/reiniciar-admin.txt y abre el CRM (ver punto 8); si la
+cuenta admin no existe, se crea y su clave queda en crm-fs-privado/clave-admin.txt.
 Con la Terminal de cPanel (Avanzado > Terminal):
 
     cd ~/crm-fs-privado
@@ -121,7 +123,11 @@ ejemplo /opt/cpanel/ea-php82/root/usr/bin/php (cambia 82 por tu versión).
 2. Entra con el usuario y la clave temporal. Te pide una clave propia y activar
    el segundo factor con una aplicación de autenticación (Google Authenticator,
    Microsoft Authenticator o similar).
-3. En Configuración, «Empezar con mis datos» o «Restaurar respaldo».
+3. El CRM parte con una base nueva y vacía: sin empresas, contactos, prospectos
+   ni oportunidades. Si alguna vez ves datos de ejemplo (empresas inventadas
+   como «Solar Andes»), es que no entraste o que la base no se cargó: entra con
+   tu usuario y, si siguen ahí, usa Configuración > «Empezar con mis datos».
+   Para traer una cartera existente: Configuración > «Restaurar respaldo».
 4. En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario, rol
    y subgerencia. Cada una recibe su clave temporal para entregarla a la persona.
 
