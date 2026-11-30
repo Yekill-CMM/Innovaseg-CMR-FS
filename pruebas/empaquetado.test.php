@@ -190,6 +190,25 @@ if (!is_file("$REPO/app/cuentas.php")) {
     chk(isset($j->paso) && $j->paso === 'nueva-clave', 'al primer ingreso con la clave inicial pide elegir una clave nueva: ' . json_encode($j));
     $j = $post(['usuario' => 'admin', 'clave' => 'otra-clave-cualquiera']);
     chk(!isset($j->paso), 'con otra clave no entra');
+    // Reinicio sin Terminal: reiniciar-admin.txt en la carpeta privada
+    file_put_contents("$H8/crm-fs-privado/reiniciar-admin.txt", "admin\n");
+    [$c, $txt] = pedir($port, '/api.php?accion=rev');
+    chk($c === 503 && strpos($txt, 'clave-admin.txt') !== false, "con reiniciar-admin.txt el puente reinicia y avisa: $txt");
+    chk(!is_file("$H8/crm-fs-privado/reiniciar-admin.txt"), 'borra reiniciar-admin.txt (una sola vez)');
+    $info = (string) @file_get_contents("$H8/crm-fs-privado/clave-admin.txt");
+    preg_match('/Clave temporal: (\S+)/', $info, $m2); $nueva = $m2[1] ?? '';
+    chk($nueva !== '' && $nueva !== $clave, 'deja una clave temporal nueva en clave-admin.txt');
+    chk(strpos($info, 'Carpeta privada en uso:') !== false && strpos($info, 'admin (admin)') !== false, 'clave-admin.txt dice qué carpeta usa y qué cuentas hay');
+    chk(!isset($post(['usuario' => 'admin', 'clave' => $clave])->paso), 'la clave anterior ya no sirve');
+    $j = $post(['usuario' => 'admin', 'clave' => $nueva]);
+    chk(isset($j->paso) && $j->paso === 'nueva-clave', 'con la clave del reinicio entra y pide clave nueva');
+    [$c] = pedir($port, '/api.php?accion=rev');
+    chk($c !== 503, 'sin el archivo, el puente vuelve a la API normal');
+    // Si la cuenta no existe, se crea
+    file_put_contents("$H8/crm-fs-privado/reiniciar-admin.txt", "jefe.prueba");
+    pedir($port, '/api.php?accion=rev');
+    $info = (string) @file_get_contents("$H8/crm-fs-privado/clave-admin.txt");
+    chk(strpos($info, 'se creó como administrador') !== false && strpos($info, 'jefe.prueba (admin)') !== false, 'si la cuenta no existe la crea como administrador');
     proc_terminate($srv);
 }
 

@@ -144,6 +144,13 @@ Desde la Terminal, en ~/crm-fs-privado:
     php herramientas/cuentas.php clave <usuario>             clave temporal nueva
     php herramientas/cuentas.php segundo-factor <usuario>    si perdió el celular
 
+Sin Terminal (clave olvidada, cuenta bloqueada o «Usuario o clave incorrectos»
+con la clave inicial): crea en crm-fs-privado un archivo reiniciar-admin.txt
+(Administrador de archivos > + Archivo), escribe adentro el usuario (o déjalo
+vacío para «admin») y abre el CRM. Sale un aviso; en crm-fs-privado aparece
+clave-admin.txt con una clave temporal nueva, la carpeta que el CRM está usando
+y las cuentas que hay. Entra con esa clave y borra clave-admin.txt.
+
 Respaldos: el CRM guarda uno por hora (últimos 3 días) y uno por día (último
 mes) en crm-fs-privado/app/datos/historial. Igual conviene bajar una copia de
 crm-fs-privado/app/datos una vez al mes, o incluir la carpeta de inicio en los
