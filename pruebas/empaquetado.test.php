@@ -115,6 +115,20 @@ proc_terminate($srv);
 [$rc, $out] = correr("$B --publico=../fuera --salida=" . escapeshellarg("$T/dist6"));
 chk($rc !== 0, 'rechaza una carpeta pública con ..');
 
+// Subdominio dentro de public_html y carpeta privada a su lado (también dentro de public_html): se niega
+@mkdir("$H5/public_html/sub.ejemplo.cl", 0755, true);
+copy("$H5/public_html/crm/api.php", "$H5/public_html/sub.ejemplo.cl/api.php");
+rename("$H5/crm-fs-privado", "$H5/public_html/crm-fs-privado");
+[$srv, $port] = servidor("$H5/public_html/sub.ejemplo.cl");
+[$c, $txt, $j] = pedir($port, '/api.php?accion=rev');
+chk($c === 500 && isset($j->error) && strpos($j->error, 'dentro de la raíz web') !== false, "carpeta privada junto al subdominio dentro de public_html: se niega ($txt)");
+proc_terminate($srv);
+rename("$H5/public_html/crm-fs-privado", "$H5/crm-fs-privado");
+[$srv, $port] = servidor("$H5/public_html/sub.ejemplo.cl");
+[$c, $txt] = pedir($port, '/api.php?accion=rev');
+chk(strpos($txt, 'carpeta privada') === false && strpos($txt, 'raíz web') === false, "subdominio en public_html con la carpeta privada en el inicio: la encuentra sola ($c)");
+proc_terminate($srv);
+
 // Carpeta privada dentro de la raíz web: se niega
 rename("$H5/crm-fs-privado", "$H5/public_html/crm-fs-privado");
 [$srv, $port] = servidor("$H5/public_html");

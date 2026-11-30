@@ -35,7 +35,9 @@ if ($CRM_PRIVADO === '' || !is_file($api)) {
 // Seguridad: si la carpeta privada quedó dentro de la raíz web, se avisa y no se usa.
 $raizWeb = isset($_SERVER['DOCUMENT_ROOT']) ? realpath($_SERVER['DOCUMENT_ROOT']) : false;
 $priv = realpath($CRM_PRIVADO);
-if ($raizWeb && $priv && strpos($priv . '/', rtrim($raizWeb, '/') . '/') === 0) {
+// También si está dentro de cualquier public_html (p. ej. junto a la carpeta del subdominio),
+// porque ahí la publica el dominio principal.
+if ($priv && (strpos($priv . '/', '/public_html/') !== false || ($raizWeb && strpos($priv . '/', rtrim($raizWeb, '/') . '/') === 0))) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
