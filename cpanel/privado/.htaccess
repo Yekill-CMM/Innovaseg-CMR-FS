@@ -1,4 +1,5 @@
-# CRM FS - carpeta privada. Debe quedar FUERA de public_html.
+# CRM FS - carpeta privada. Debe quedar FUERA de la carpeta pública
+# (en /home/usuario, junto a la carpeta del subdominio).
 # Si por error quedara dentro de la raíz web, Apache no sirve nada de aquí.
 <IfModule mod_authz_core.c>
   Require all denied

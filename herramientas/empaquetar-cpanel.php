@@ -7,10 +7,13 @@
      php herramientas/empaquetar-cpanel.php --actualizacion     sin config.php ni datos (para actualizar)
      php herramientas/empaquetar-cpanel.php --ref=<rama|commit> desde una rama o commit de git, sin cambiarse de rama
      php herramientas/empaquetar-cpanel.php --salida=<carpeta>  dónde dejar el zip (por defecto dist/)
+     php herramientas/empaquetar-cpanel.php --publico=<carpeta> carpeta pública dentro del zip (por defecto
+                                                                crm.innovaseg.cl, la raíz del subdominio;
+                                                                para una subcarpeta: --publico=public_html/crm)
 
    El zip trae dos carpetas, pensadas para extraerse en la carpeta de inicio del hosting
    (/home/<usuario>):
-     public_html/crm/   lo único visible desde internet: index.html, el puente api.php,
+     crm.innovaseg.cl/  raíz del subdominio, lo único visible desde internet: index.html, el puente api.php,
                         .htaccess y .user.ini
      crm-fs-privado/    la API real, config.php, cuentas, permisos y la carpeta datos
                         (bases SQLite y respaldos). Queda fuera de la raíz web.
@@ -21,12 +24,17 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 date_default_timezone_set('America/Santiago');
 
 $RAIZ = dirname(__DIR__);
+$publico = 'crm.innovaseg.cl';
 $ref = null; $salida = $RAIZ . '/dist'; $actualizacion = false;
 foreach (array_slice($argv, 1) as $a) {
     if (strpos($a, '--ref=') === 0) $ref = substr($a, 6);
     elseif (strpos($a, '--salida=') === 0) $salida = substr($a, 9);
+    elseif (strpos($a, '--publico=') === 0) $publico = trim(substr($a, 10), '/');
     elseif ($a === '--actualizacion') $actualizacion = true;
-    else { fwrite(STDERR, "Opción desconocida: $a\nUso: php herramientas/empaquetar-cpanel.php [--actualizacion] [--ref=<rama|commit>] [--salida=<carpeta>]\n"); exit(1); }
+    else { fwrite(STDERR, "Opción desconocida: $a\nUso: php herramientas/empaquetar-cpanel.php [--actualizacion] [--ref=<rama|commit>] [--salida=<carpeta>] [--publico=<carpeta>]\n"); exit(1); }
+}
+if (!preg_match('#^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$#', $publico) || strpos($publico, '..') !== false || preg_match('#^crm-fs-privado(/|$)#', $publico)) {
+    fwrite(STDERR, "--publico debe ser una carpeta simple, como crm.innovaseg.cl o public_html/crm.\n"); exit(1);
 }
 
 function git(array $args, $raiz) {
@@ -78,7 +86,7 @@ foreach (['app/index.html', 'app/api.php', 'cpanel/publico/api.php', 'cpanel/pub
     if (!isset($hay[$req])) { fwrite(STDERR, "Falta $req en el origen; no se arma el paquete.\n"); exit(1); }
 
 /* ---------- Qué va y adónde ---------- */
-$PUB = 'public_html/crm/'; $PRIV = 'crm-fs-privado/';
+$PUB = $publico . '/'; $PRIV = 'crm-fs-privado/';
 $archivos = [];   // ruta en el zip => ruta en el origen
 $archivos[$PUB . 'index.html'] = 'app/index.html';
 $archivos[$PUB . 'api.php'] = 'cpanel/publico/api.php';
@@ -151,6 +159,7 @@ if (class_exists('ZipArchive')) {
 }
 
 echo "Paquete listo: $zipRuta\n";
+echo "Carpeta pública: $publico/\n";
 echo ($actualizacion ? "Tipo: actualización (sin config.php; no toca datos/)\n" : "Tipo: instalación nueva\n");
 echo "Origen: " . ($ref !== null ? "$ref ($version)" : "carpeta actual ($version)") . "\n";
 echo count($contenidos) . " archivos:\n";

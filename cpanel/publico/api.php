@@ -2,7 +2,8 @@
 /* =========================================================================
    CRM FS - puente público hacia la API
 
-   Este es el único archivo PHP que queda dentro de public_html. No tiene lógica
+   Este es el único archivo PHP que queda en la carpeta pública (la raíz del
+   subdominio, p. ej. /home/usuario/crm.innovaseg.cl). No tiene lógica
    ni datos: busca la carpeta privada del CRM (crm-fs-privado), que vive fuera de
    la raíz web, y carga desde ahí la API real. Así config.php, las bases de datos,
    las cuentas y los respaldos nunca quedan al alcance del navegador.
@@ -13,7 +14,8 @@
 $CRM_PRIVADO = '';
 
 if ($CRM_PRIVADO === '') {
-    // Busca crm-fs-privado subiendo desde esta carpeta (public_html/crm → public_html → inicio).
+    // Busca crm-fs-privado subiendo desde esta carpeta (crm.innovaseg.cl → inicio;
+    // o public_html/crm → public_html → inicio).
     for ($n = 1; $n <= 4; $n++) {
         $c = dirname(__DIR__, $n) . '/crm-fs-privado';
         if (is_file($c . '/app/api.php')) { $CRM_PRIVADO = $c; break; }
@@ -26,7 +28,7 @@ if ($CRM_PRIVADO === '' || !is_file($api)) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode(['error' => 'No se encontró la carpeta privada del CRM (crm-fs-privado). Revisa la instalación: debe quedar fuera de public_html, en tu carpeta de inicio.'], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['error' => 'No se encontró la carpeta privada del CRM (crm-fs-privado). Revisa la instalación: debe quedar en tu carpeta de inicio, fuera de la carpeta pública.'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -37,7 +39,7 @@ if ($raizWeb && $priv && strpos($priv . '/', rtrim($raizWeb, '/') . '/') === 0) 
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode(['error' => 'La carpeta privada del CRM está dentro de la raíz web. Muévela fuera de public_html antes de usar el CRM.'], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['error' => 'La carpeta privada del CRM está dentro de la raíz web. Muévela a tu carpeta de inicio antes de usar el CRM.'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

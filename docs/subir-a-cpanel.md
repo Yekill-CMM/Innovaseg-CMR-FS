@@ -1,23 +1,26 @@
-CRM FS - CÓMO SUBIRLO A UN HOSTING cPANEL
-=========================================
+CRM FS - CÓMO SUBIRLO A crm.innovaseg.cl (cPANEL)
+=================================================
 
 El paquete trae dos carpetas y esta guía:
 
-    public_html/crm/     lo único que se ve desde internet: la pantalla (index.html),
-                         un puente (api.php) y las protecciones (.htaccess, .user.ini)
+    crm.innovaseg.cl/    la raíz del subdominio, lo único que se ve desde internet:
+                         la pantalla (index.html), un puente (api.php) y las
+                         protecciones (.htaccess, .user.ini)
     crm-fs-privado/      la API, config.php, cuentas, permisos y la carpeta datos,
                          donde quedan las bases y los respaldos
 
-La carpeta privada va FUERA de public_html. Así, aunque alguien adivine un nombre
-de archivo, no hay URL que llegue a la configuración, a las cuentas o a los datos.
-No hace falta MySQL: el CRM guarda en SQLite, dentro de crm-fs-privado/app/datos.
+Las dos quedan una al lado de la otra en tu carpeta de inicio (/home/<usuario>).
+La privada no tiene dirección web: aunque alguien adivine un nombre de archivo,
+no hay forma de llegar desde el navegador a la configuración, las cuentas o los
+datos. No hace falta MySQL: el CRM guarda en SQLite, dentro de
+crm-fs-privado/app/datos.
 
 
 0. ANTES DE EMPEZAR
 -------------------
-- Certificado SSL activo en el dominio (cPanel > SSL/TLS Status o AutoSSL).
-  Sin HTTPS no se puede entrar.
 - PHP 8.1 o superior: cPanel > MultiPHP Manager (o «Select PHP Version»).
+  Si usas MultiPHP, fíjate que el subdominio crm.innovaseg.cl tenga la versión
+  correcta; cada dominio puede tener la suya.
 - Extensiones de PHP encendidas: pdo_sqlite, sqlite3, mbstring y zlib.
   En «Select PHP Version» > Extensions se marcan; en MultiPHP suelen venir
   activas. Si falta SQLite, el CRM avisa al entrar.
@@ -27,33 +30,50 @@ No hace falta MySQL: el CRM guarda en SQLite, dentro de crm-fs-privado/app/datos
       php herramientas/empaquetar-cpanel.php --ref=<rama>
 
 
-1. SUBIR Y EXTRAER
+1. CREAR EL SUBDOMINIO
+----------------------
+1. cPanel > Dominios (en cPanel antiguos, «Subdominios»).
+2. Crear dominio: crm.innovaseg.cl
+3. Desmarca «Compartir la raíz del documento» si aparece, y deja como raíz:
+       /home/<usuario>/crm.innovaseg.cl
+   (sin public_html delante). Es el nombre que trae el zip, así calzan solos.
+4. cPanel > SSL/TLS Status > marca crm.innovaseg.cl > «Run AutoSSL».
+   Espera a que salga el candado verde. Sin HTTPS no se puede entrar.
+   Si el DNS de innovaseg.cl no está en este hosting, crea antes un registro A
+   (o CNAME) para crm apuntando al servidor.
+
+¿Tu cPanel dejó la raíz en /home/<usuario>/public_html/crm.innovaseg.cl y no
+te deja cambiarla? Funciona igual: después de extraer, mueve el contenido de la
+carpeta crm.innovaseg.cl del zip a esa ruta. El puente busca la carpeta privada
+hasta cuatro niveles más arriba. También puedes armar el zip con esa ruta:
+    php herramientas/empaquetar-cpanel.php --publico=public_html/crm.innovaseg.cl
+
+
+2. SUBIR Y EXTRAER
 ------------------
 1. cPanel > Administrador de archivos.
-2. Entra a tu carpeta de inicio (/home/<usuario>), NO a public_html.
+2. Entra a tu carpeta de inicio (/home/<usuario>), NO a public_html ni a la
+   carpeta del subdominio.
 3. Cargar > elige el zip. Cuando termine, clic derecho sobre el zip > Extraer.
+   Si la carpeta crm.innovaseg.cl ya existía (vacía o con una página de
+   cPanel), acepta sobrescribir.
 4. Deben quedar:
-       /home/<usuario>/public_html/crm/        (index.html, api.php)
+       /home/<usuario>/crm.innovaseg.cl/       (index.html, api.php)
        /home/<usuario>/crm-fs-privado/         (app/, herramientas/)
-5. Borra el zip del servidor.
+5. Borra el zip del servidor, y en crm.innovaseg.cl cualquier archivo que no
+   venga en el paquete (cgi-bin vacío puede quedar).
 6. Los archivos que parten con punto (.htaccess, .user.ini) vienen ocultos.
    Para verlos: Configuración (arriba a la derecha) > «Mostrar archivos ocultos».
 
-¿Prefieres un subdominio, tipo crm.tuempresa.cl? Créalo en cPanel > Dominios,
-anota su carpeta raíz (por ejemplo /home/<usuario>/crm.tuempresa.cl) y mueve ahí
-el contenido de public_html/crm. El puente encuentra solo la carpeta privada si
-está hasta cuatro niveles más arriba. Si la dejaste en otro lado, abre el
-api.php público y escribe la ruta en $CRM_PRIVADO.
 
-
-2. PERMISOS
+3. PERMISOS
 -----------
 Lo normal en cPanel ya sirve: carpetas 755 y archivos 644. Solo revisa que
 crm-fs-privado/app/datos sea 750 o 755 (clic derecho > Cambiar permisos).
 Nunca uses 777.
 
 
-3. CONFIGURACIÓN
+4. CONFIGURACIÓN
 ----------------
 Abre crm-fs-privado/app/config.php con «Editar». Viene sin claves y funciona tal
 cual. Lo que se puede ajustar:
@@ -65,7 +85,7 @@ cual. Lo que se puede ajustar:
 ahí está CRM_CLAVE: cámbiala por una de al menos 10 caracteres.)
 
 
-4. PRIMERA CUENTA (ADMINISTRADOR)
+5. PRIMERA CUENTA (ADMINISTRADOR)
 ---------------------------------
 Con la Terminal de cPanel (Avanzado > Terminal):
 
@@ -84,12 +104,12 @@ ejemplo /opt/cpanel/ea-php82/root/usr/bin/php (cambia 82 por tu versión).
 3. Espera un par de minutos y BORRA el trabajo de cron.
 4. Abre ~/crm-fs-privado/clave-admin.txt, copia la clave y borra el archivo.
    Si el cron alcanzó a correr dos veces, el archivo dirá que la cuenta ya
-   existe; en ese caso pide una clave nueva con «clave admin» (ver punto 7).
+   existe; en ese caso pide una clave nueva con «clave admin» (ver punto 8).
 
 
-5. ENTRAR Y DEJARLO ANDANDO
+6. ENTRAR Y DEJARLO ANDANDO
 ---------------------------
-1. Abre https://tudominio.cl/crm
+1. Abre https://crm.innovaseg.cl
 2. Entra con el usuario y la clave temporal. Te pide una clave propia y activar
    el segundo factor con una aplicación de autenticación (Google Authenticator,
    Microsoft Authenticator o similar).
@@ -98,17 +118,18 @@ ejemplo /opt/cpanel/ea-php82/root/usr/bin/php (cambia 82 por tu versión).
    y subgerencia. Cada una recibe su clave temporal para entregarla a la persona.
 
 
-6. COMPRUEBA QUE QUEDÓ PROTEGIDO
+7. COMPRUEBA QUE QUEDÓ PROTEGIDO
 --------------------------------
 Desde el navegador, estas direcciones NO deben mostrar nada (403 o 404):
-    https://tudominio.cl/crm/.htaccess
-    https://tudominio.cl/crm/config.php
-    https://tudominio.cl/crm/datos/
-    https://tudominio.cl/crm-fs-privado/
-Y http://tudominio.cl/crm (sin la s) debe saltar solo a https.
+    https://crm.innovaseg.cl/.htaccess
+    https://crm.innovaseg.cl/config.php
+    https://crm.innovaseg.cl/datos/
+    https://crm.innovaseg.cl/.user.ini
+    https://www.innovaseg.cl/crm-fs-privado/
+Y http://crm.innovaseg.cl (sin la s) debe saltar solo a https.
 
 
-7. MANTENCIÓN
+8. MANTENCIÓN
 -------------
 Desde la Terminal, en ~/crm-fs-privado:
     php herramientas/cuentas.php listar
@@ -121,14 +142,14 @@ crm-fs-privado/app/datos una vez al mes, o incluir la carpeta de inicio en los
 respaldos de cPanel (Respaldo / JetBackup).
 
 
-8. ACTUALIZAR A UNA VERSIÓN NUEVA
+9. ACTUALIZAR A UNA VERSIÓN NUEVA
 ---------------------------------
 1. Arma el paquete de actualización:
        php herramientas/empaquetar-cpanel.php --actualizacion
    No trae config.php ni nada de datos/, así que no pisa tu configuración
    ni tu información.
 2. Antes de subirlo, baja una copia de crm-fs-privado/app/datos.
-3. Súbelo a la carpeta de inicio y extrae encima («sobrescribir»).
+3. Súbelo a /home/<usuario> y extrae encima («sobrescribir»).
 
 
 SI ALGO FALLA
@@ -136,9 +157,12 @@ SI ALGO FALLA
 - Error 500 en toda la página: el hosting no acepta alguna línea del .htaccess.
   Revisa cPanel > Métricas > Errores; la línea culpable sale ahí.
 - «No se encontró la carpeta privada del CRM»: crm-fs-privado no quedó en tu
-  carpeta de inicio. Muévela o escribe su ruta en $CRM_PRIVADO del api.php público.
-- «La carpeta privada está dentro de la raíz web»: la extrajiste dentro de
-  public_html. Muévela a /home/<usuario>.
+  carpeta de inicio, junto a crm.innovaseg.cl. Muévela, o escribe su ruta en
+  $CRM_PRIVADO del api.php de crm.innovaseg.cl.
+- «La carpeta privada está dentro de la raíz web»: quedó dentro de la carpeta
+  del subdominio o de public_html. Muévela a /home/<usuario>.
+- Sale la página por defecto de cPanel o un listado vacío: la raíz del
+  subdominio no es la carpeta donde extrajiste. Revísala en cPanel > Dominios.
 - «Falta SQLite»: enciende pdo_sqlite y sqlite3 en «Select PHP Version».
 - La página se recarga sin parar: pasa con Cloudflare en modo SSL «Flexible».
   Cámbialo a «Full».

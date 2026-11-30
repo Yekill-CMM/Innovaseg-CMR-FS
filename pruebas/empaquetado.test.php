@@ -34,11 +34,11 @@ chk(count($zips) === 1, 'deja un solo zip en la carpeta de salida');
 $zip = new ZipArchive(); $zip->open($zips[0]);
 $nombres = [];
 for ($i = 0; $i < $zip->numFiles; $i++) { $n = $zip->getNameIndex($i); if (substr($n, -1) !== '/') $nombres[] = $n; }
-$pub = array_values(array_filter($nombres, function ($n) { return strpos($n, 'public_html/') === 0; }));
+$pub = array_values(array_filter($nombres, function ($n) { return strpos($n, 'crm.innovaseg.cl/') === 0; }));
 sort($pub);
-chk($pub === ['public_html/crm/.htaccess', 'public_html/crm/.user.ini', 'public_html/crm/api.php', 'public_html/crm/index.html'],
-    'en public_html solo van index.html, el puente api.php, .htaccess y .user.ini: ' . implode(', ', $pub));
-foreach ($nombres as $n) chk(strpos($n, 'public_html/') === 0 || strpos($n, 'crm-fs-privado/') === 0 || $n === 'LEEME-INSTALACION.txt', "nada suelto fuera de las dos carpetas: $n");
+chk($pub === ['crm.innovaseg.cl/.htaccess', 'crm.innovaseg.cl/.user.ini', 'crm.innovaseg.cl/api.php', 'crm.innovaseg.cl/index.html'],
+    'en la raíz del subdominio solo van index.html, el puente api.php, .htaccess y .user.ini: ' . implode(', ', $pub));
+foreach ($nombres as $n) chk(strpos($n, 'crm.innovaseg.cl/') === 0 || strpos($n, 'crm-fs-privado/') === 0 || $n === 'LEEME-INSTALACION.txt', "nada suelto fuera de las dos carpetas: $n");
 chk(in_array('LEEME-INSTALACION.txt', $nombres, true), 'trae la guía LEEME-INSTALACION.txt');
 foreach (['app/api.php', 'app/almacen.php', 'app/config.php', 'app/.htaccess', 'app/datos/.htaccess', '.htaccess'] as $f)
     chk(in_array("crm-fs-privado/$f", $nombres, true), "la carpeta privada trae $f");
@@ -52,9 +52,9 @@ foreach ($nombres as $n) {
     chk(!preg_match('/\.(db|json|txt|log|lock|tmp)$|\.json\.php$/', $n) || $n === 'LEEME-INSTALACION.txt', "sin bases, JSON ni sueltos: $n");
     chk(strpos($n, 'demo') === false && strpos($n, 'empaquetar') === false && strpos($n, 'pruebas/') === false && strpos($n, 'docs/') === false, "sin demo, pruebas ni documentos internos: $n");
 }
-chk($zip->getFromName('public_html/crm/index.html') === file_get_contents("$REPO/app/index.html"), 'index.html es el del programa, sin cambios');
+chk($zip->getFromName('crm.innovaseg.cl/index.html') === file_get_contents("$REPO/app/index.html"), 'index.html es el del programa, sin cambios');
 chk($zip->getFromName('crm-fs-privado/app/api.php') === file_get_contents("$REPO/app/api.php"), 'la API privada es la del programa, sin cambios');
-$ht = $zip->getFromName('public_html/crm/.htaccess');
+$ht = $zip->getFromName('crm.innovaseg.cl/.htaccess');
 chk(strpos($ht, 'RewriteRule !^(index\.html|api\.php)?$ - [F,L]') !== false, '.htaccess público: lista blanca con solo index.html y api.php');
 chk(strpos($ht, 'Options -Indexes') !== false && strpos($ht, '%{HTTPS} off') !== false, '.htaccess público: sin listado y con HTTPS');
 chk(strpos($zip->getFromName('crm-fs-privado/.htaccess'), 'Require all denied') !== false, '.htaccess privado niega todo');
@@ -76,34 +76,48 @@ function pedir($port, $q) {
     preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0] ?? '', $m);
     return [(int) ($m[1] ?? 0), $r, json_decode((string) $r)];
 }
-[$srv, $port] = servidor("$H/public_html/crm");
+[$srv, $port] = servidor("$H/crm.innovaseg.cl");
 [$c, $txt, $j] = pedir($port, '/api.php?accion=rev');
 chk($c > 0 && is_object($j) && strpos($txt, 'carpeta privada') === false, "el puente carga la API real (respuesta $c: $txt)");
 [$c, $txt] = pedir($port, '/');
 chk($c === 200 && strpos($txt, '<html') !== false, 'la portada sirve index.html');
 proc_terminate($srv);
-chk(!is_dir("$H/public_html/crm/datos"), 'nunca se crea una carpeta datos dentro de public_html');
+chk(!is_dir("$H/crm.innovaseg.cl/datos"), 'nunca se crea una carpeta datos dentro de la carpeta pública');
 
 // Sin carpeta privada: error claro, sin rutas del servidor
 rename("$H/crm-fs-privado", "$H/otro-nombre");
-[$srv, $port] = servidor("$H/public_html/crm");
+[$srv, $port] = servidor("$H/crm.innovaseg.cl");
 [$c, $txt, $j] = pedir($port, '/api.php?accion=rev');
 chk($c === 500 && isset($j->error) && strpos($j->error, 'crm-fs-privado') !== false, "sin carpeta privada responde 500 con aviso: $txt");
 chk(strpos($txt, $H) === false, 'el aviso no muestra rutas del servidor');
 proc_terminate($srv);
 
 // Ruta fija en el puente
-$puente = file_get_contents("$H/public_html/crm/api.php");
-file_put_contents("$H/public_html/crm/api.php", str_replace("\$CRM_PRIVADO = '';", "\$CRM_PRIVADO = " . var_export("$H/otro-nombre", true) . ';', $puente));
-[$srv, $port] = servidor("$H/public_html/crm");
+$puente = file_get_contents("$H/crm.innovaseg.cl/api.php");
+file_put_contents("$H/crm.innovaseg.cl/api.php", str_replace("\$CRM_PRIVADO = '';", "\$CRM_PRIVADO = " . var_export("$H/otro-nombre", true) . ';', $puente));
+[$srv, $port] = servidor("$H/crm.innovaseg.cl");
 [$c, $txt] = pedir($port, '/api.php?accion=rev');
 chk(strpos($txt, 'carpeta privada') === false, "con la ruta escrita en el puente encuentra la carpeta movida ($c)");
 proc_terminate($srv);
-file_put_contents("$H/public_html/crm/api.php", $puente);
+file_put_contents("$H/crm.innovaseg.cl/api.php", $puente);
+
+// Subcarpeta (--publico=public_html/crm), también la raíz que algunos cPanel dan al subdominio
+[$rc, $out] = correr("$B --publico=public_html/crm --salida=" . escapeshellarg("$T/dist5"));
+chk($rc === 0, "se arma con --publico=public_html/crm: $out");
+$z5 = glob("$T/dist5/*.zip"); $H5 = "$T/home5";
+$zip->open($z5[0]); $zip->extractTo($H5);
+chk($zip->locateName('public_html/crm/api.php') !== false && $zip->locateName('crm.innovaseg.cl/api.php') === false, 'con --publico la carpeta pública cambia de nombre');
+$zip->close();
+[$srv, $port] = servidor("$H5/public_html");
+[$c, $txt] = pedir($port, '/crm/api.php?accion=rev');
+chk(strpos($txt, 'carpeta privada') === false, "desde public_html/crm el puente encuentra la carpeta privada dos niveles arriba ($c)");
+proc_terminate($srv);
+[$rc, $out] = correr("$B --publico=../fuera --salida=" . escapeshellarg("$T/dist6"));
+chk($rc !== 0, 'rechaza una carpeta pública con ..');
 
 // Carpeta privada dentro de la raíz web: se niega
-rename("$H/otro-nombre", "$H/public_html/crm-fs-privado");
-[$srv, $port] = servidor("$H/public_html");
+rename("$H5/crm-fs-privado", "$H5/public_html/crm-fs-privado");
+[$srv, $port] = servidor("$H5/public_html");
 [$c, $txt, $j] = pedir($port, '/crm/api.php?accion=rev');
 chk($c === 500 && isset($j->error) && strpos($j->error, 'dentro de la raíz web') !== false, "carpeta privada dentro de public_html: se niega a usarla ($txt)");
 proc_terminate($srv);

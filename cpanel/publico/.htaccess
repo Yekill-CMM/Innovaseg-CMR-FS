@@ -1,6 +1,7 @@
 # CRM FS - carpeta pública en hosting cPanel (Apache / LiteSpeed)
+# Va en la raíz del subdominio (p. ej. /home/usuario/crm.innovaseg.cl).
 # Aquí solo viven index.html y api.php (el puente). Todo lo demás está en
-# crm-fs-privado, fuera de public_html.
+# crm-fs-privado, fuera de la carpeta pública.
 
 # Forzar HTTPS (también detrás de un proxy o Cloudflare)
 RewriteEngine On
