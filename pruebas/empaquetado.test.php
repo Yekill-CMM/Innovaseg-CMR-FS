@@ -1,0 +1,133 @@
+<?php
+/* Pruebas del paquete para cPanel (herramientas/empaquetar-cpanel.php).
+   Uso: php empaquetado.test.php <raíz del repositorio>
+   Copia el código a una carpeta temporal (con datos y basura inventados que NO deben
+   viajar), arma el zip, lo extrae como si fuera la carpeta de inicio del hosting y
+   prueba que el puente público llega a la API privada. */
+$REPO = realpath($argv[1] ?? (__DIR__ . '/..'));
+$ok = 0; $fallas = 0;
+function chk($cond, $msg) { global $ok, $fallas; if ($cond) $ok++; else { $fallas++; echo "FALLA: $msg\n"; } }
+function copiar($de, $a) {
+    if (is_dir($de)) { @mkdir($a, 0755, true); foreach (scandir($de) as $f) if ($f !== '.' && $f !== '..') copiar("$de/$f", "$a/$f"); }
+    else copy($de, $a);
+}
+function correr($cmd) { exec($cmd . ' 2>&1', $o, $rc); return [$rc, implode("\n", $o)]; }
+function borrar($d) { if ($d && is_dir($d)) exec('rm -rf ' . escapeshellarg($d)); }
+
+$T = sys_get_temp_dir() . '/crm-fs-empaquetado-' . bin2hex(random_bytes(4));
+register_shutdown_function(function () use ($T) { borrar($T); });
+$R = "$T/repo";
+foreach (['app', 'herramientas', 'cpanel', 'docs'] as $d) copiar("$REPO/$d", "$R/$d");
+// Datos y archivos que nunca deben ir en el paquete
+file_put_contents("$R/app/datos/crm.db", 'base inventada');
+file_put_contents("$R/app/datos/crm.json.php", '<?php exit; ?>{"inventado":true}');
+@mkdir("$R/app/datos/historial", 0755, true); file_put_contents("$R/app/datos/historial/h1.json.php", 'x');
+file_put_contents("$R/app/notas.txt", 'apunte suelto');
+file_put_contents("$R/herramientas/demo-extra.php", '<?php // demo');
+$B = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$R/herramientas/empaquetar-cpanel.php");
+
+/* ---------- 1. Instalación nueva ---------- */
+[$rc, $out] = correr("$B --salida=" . escapeshellarg("$T/dist"));
+chk($rc === 0, "el empaquetado termina bien: $out");
+$zips = glob("$T/dist/crm-fs-cpanel-*.zip");
+chk(count($zips) === 1, 'deja un solo zip en la carpeta de salida');
+$zip = new ZipArchive(); $zip->open($zips[0]);
+$nombres = [];
+for ($i = 0; $i < $zip->numFiles; $i++) { $n = $zip->getNameIndex($i); if (substr($n, -1) !== '/') $nombres[] = $n; }
+$pub = array_values(array_filter($nombres, function ($n) { return strpos($n, 'public_html/') === 0; }));
+sort($pub);
+chk($pub === ['public_html/crm/.htaccess', 'public_html/crm/.user.ini', 'public_html/crm/api.php', 'public_html/crm/index.html'],
+    'en public_html solo van index.html, el puente api.php, .htaccess y .user.ini: ' . implode(', ', $pub));
+foreach ($nombres as $n) chk(strpos($n, 'public_html/') === 0 || strpos($n, 'crm-fs-privado/') === 0 || $n === 'LEEME-INSTALACION.txt', "nada suelto fuera de las dos carpetas: $n");
+chk(in_array('LEEME-INSTALACION.txt', $nombres, true), 'trae la guía LEEME-INSTALACION.txt');
+foreach (['app/api.php', 'app/almacen.php', 'app/config.php', 'app/.htaccess', 'app/datos/.htaccess', '.htaccess'] as $f)
+    chk(in_array("crm-fs-privado/$f", $nombres, true), "la carpeta privada trae $f");
+if (is_file("$REPO/app/cuentas.php")) {
+    chk(in_array('crm-fs-privado/app/cuentas.php', $nombres, true), 'trae cuentas.php');
+    chk(in_array('crm-fs-privado/herramientas/cuentas.php', $nombres, true), 'trae la herramienta de cuentas');
+}
+$datos = array_values(array_filter($nombres, function ($n) { return strpos($n, '/datos/') !== false; }));
+chk($datos === ['crm-fs-privado/app/datos/.htaccess'], 'de datos/ solo va su .htaccess: ' . implode(', ', $datos));
+foreach ($nombres as $n) {
+    chk(!preg_match('/\.(db|json|txt|log|lock|tmp)$|\.json\.php$/', $n) || $n === 'LEEME-INSTALACION.txt', "sin bases, JSON ni sueltos: $n");
+    chk(strpos($n, 'demo') === false && strpos($n, 'empaquetar') === false && strpos($n, 'pruebas/') === false && strpos($n, 'docs/') === false, "sin demo, pruebas ni documentos internos: $n");
+}
+chk($zip->getFromName('public_html/crm/index.html') === file_get_contents("$REPO/app/index.html"), 'index.html es el del programa, sin cambios');
+chk($zip->getFromName('crm-fs-privado/app/api.php') === file_get_contents("$REPO/app/api.php"), 'la API privada es la del programa, sin cambios');
+$ht = $zip->getFromName('public_html/crm/.htaccess');
+chk(strpos($ht, 'RewriteRule !^(index\.html|api\.php)?$ - [F,L]') !== false, '.htaccess público: lista blanca con solo index.html y api.php');
+chk(strpos($ht, 'Options -Indexes') !== false && strpos($ht, '%{HTTPS} off') !== false, '.htaccess público: sin listado y con HTTPS');
+chk(strpos($zip->getFromName('crm-fs-privado/.htaccess'), 'Require all denied') !== false, '.htaccess privado niega todo');
+chk(strpos($zip->getFromName('crm-fs-privado/app/.htaccess'), 'Require all denied') !== false, '.htaccess de app privada niega todo');
+$zip->close();
+
+/* ---------- 2. El puente llega a la API privada ---------- */
+$H = "$T/home";
+$zip->open($zips[0]); $zip->extractTo($H); $zip->close();
+function servidor($raiz) {
+    $port = 20000 + random_int(0, 999);
+    $p = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $raiz], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) usleep(100000);
+    return [$p, $port];
+}
+function pedir($port, $q) {
+    $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => "X-CRM: 1\r\nContent-Type: application/json", 'ignore_errors' => true, 'timeout' => 20]]);
+    $r = @file_get_contents("http://127.0.0.1:$port$q", false, $ctx);
+    preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0] ?? '', $m);
+    return [(int) ($m[1] ?? 0), $r, json_decode((string) $r)];
+}
+[$srv, $port] = servidor("$H/public_html/crm");
+[$c, $txt, $j] = pedir($port, '/api.php?accion=rev');
+chk($c > 0 && is_object($j) && strpos($txt, 'carpeta privada') === false, "el puente carga la API real (respuesta $c: $txt)");
+[$c, $txt] = pedir($port, '/');
+chk($c === 200 && strpos($txt, '<html') !== false, 'la portada sirve index.html');
+proc_terminate($srv);
+chk(!is_dir("$H/public_html/crm/datos"), 'nunca se crea una carpeta datos dentro de public_html');
+
+// Sin carpeta privada: error claro, sin rutas del servidor
+rename("$H/crm-fs-privado", "$H/otro-nombre");
+[$srv, $port] = servidor("$H/public_html/crm");
+[$c, $txt, $j] = pedir($port, '/api.php?accion=rev');
+chk($c === 500 && isset($j->error) && strpos($j->error, 'crm-fs-privado') !== false, "sin carpeta privada responde 500 con aviso: $txt");
+chk(strpos($txt, $H) === false, 'el aviso no muestra rutas del servidor');
+proc_terminate($srv);
+
+// Ruta fija en el puente
+$puente = file_get_contents("$H/public_html/crm/api.php");
+file_put_contents("$H/public_html/crm/api.php", str_replace("\$CRM_PRIVADO = '';", "\$CRM_PRIVADO = " . var_export("$H/otro-nombre", true) . ';', $puente));
+[$srv, $port] = servidor("$H/public_html/crm");
+[$c, $txt] = pedir($port, '/api.php?accion=rev');
+chk(strpos($txt, 'carpeta privada') === false, "con la ruta escrita en el puente encuentra la carpeta movida ($c)");
+proc_terminate($srv);
+file_put_contents("$H/public_html/crm/api.php", $puente);
+
+// Carpeta privada dentro de la raíz web: se niega
+rename("$H/otro-nombre", "$H/public_html/crm-fs-privado");
+[$srv, $port] = servidor("$H/public_html");
+[$c, $txt, $j] = pedir($port, '/crm/api.php?accion=rev');
+chk($c === 500 && isset($j->error) && strpos($j->error, 'dentro de la raíz web') !== false, "carpeta privada dentro de public_html: se niega a usarla ($txt)");
+proc_terminate($srv);
+
+/* ---------- 3. Actualización: sin config.php ---------- */
+[$rc, $out] = correr("$B --actualizacion --salida=" . escapeshellarg("$T/dist2"));
+chk($rc === 0, "el paquete de actualización se arma: $out");
+$z2 = glob("$T/dist2/crm-fs-cpanel-actualizacion-*.zip");
+$zip->open($z2[0]);
+chk($zip->locateName('crm-fs-privado/app/config.php') === false, 'la actualización no trae config.php (no pisa la del servidor)');
+chk($zip->locateName('crm-fs-privado/app/api.php') !== false, 'la actualización sí trae el código');
+$zip->close();
+
+/* ---------- 4. Nunca empaqueta claves ---------- */
+$cfg = file_get_contents("$R/app/config.php");
+file_put_contents("$R/app/config.php", $cfg . "\ndefine('CRM_CLAVE_EXTRA', 'una-clave-real-de-verdad-123');\n");
+[$rc, $out] = correr("$B --salida=" . escapeshellarg("$T/dist3"));
+chk($rc !== 0 && strpos($out, 'CRM_CLAVE_EXTRA') !== false, "se niega si config.php trae una clave: $out");
+chk(!glob("$T/dist3/*.zip"), 'y no deja zip');
+file_put_contents("$R/app/config.php", $cfg);
+file_put_contents("$R/app/permisos-extra.php", '<?php $k = "sk-ant-api03-ABCDEFGHIJKLMNOPQRST";');
+[$rc, $out] = correr("$B --salida=" . escapeshellarg("$T/dist4"));
+chk($rc !== 0 && strpos($out, 'clave') !== false, "se niega si un archivo trae una clave de API: $out");
+unlink("$R/app/permisos-extra.php");
+
+echo "empaquetado: $ok correctas, $fallas fallas\n";
+exit($fallas ? 1 : 0);

@@ -1,0 +1,42 @@
+# CRM FS - carpeta pública en hosting cPanel (Apache / LiteSpeed)
+# Aquí solo viven index.html y api.php (el puente). Todo lo demás está en
+# crm-fs-privado, fuera de public_html.
+
+# Forzar HTTPS (también detrás de un proxy o Cloudflare)
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Lista blanca: solo se sirven la carpeta, index.html y api.php.
+# Cualquier otro archivo que alguien suba aquí por error responde 403.
+RewriteRule !^(index\.html|api\.php)?$ - [F,L]
+
+# Archivos ocultos, respaldos y bases de datos: bloqueados aunque falle lo anterior
+<FilesMatch "(^\.|\.(db|sqlite|sqlite3|log|lock|bak|tmp|json|sql|zip|ini|env)$|\.json\.php$|~$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Sin listado de carpeta y con index.html como portada
+Options -Indexes
+DirectoryIndex index.html
+
+# Cabeceras de seguridad
+<IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "same-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
+  Header unset X-Powered-By
+  <FilesMatch "\.(html|php)$">
+    Header set Cache-Control "no-store"
+  </FilesMatch>
+</IfModule>
