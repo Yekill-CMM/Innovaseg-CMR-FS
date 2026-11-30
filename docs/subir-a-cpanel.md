@@ -87,6 +87,14 @@ ahí está CRM_CLAVE: cámbiala por una de al menos 10 caracteres.)
 
 5. PRIMERA CUENTA (ADMINISTRADOR)
 ---------------------------------
+Si el zip se armó con --admin, la cuenta ya viene creada: salta al punto 6 y
+entra con el usuario y la clave inicial que mostró el script (también quedan en
+el archivo -CLAVE-ADMIN.txt junto al zip; ese archivo no se sube al servidor).
+    php herramientas/empaquetar-cpanel.php --admin=admin --admin-nombre="Nombre Apellido"
+Un zip con --admin trae datos/cuentas.db: úsalo solo para instalar desde cero,
+nunca para actualizar, porque reemplazaría todas las cuentas.
+
+Si el zip no trae la cuenta, créala en el servidor.
 Con la Terminal de cPanel (Avanzado > Terminal):
 
     cd ~/crm-fs-privado

@@ -32,6 +32,7 @@ php herramientas/empaquetar-cpanel.php                  # instalación nueva →
 php herramientas/empaquetar-cpanel.php --actualizacion  # sin config.php ni datos
 php herramientas/empaquetar-cpanel.php --ref=<rama>     # desde otra rama, sin cambiarse
 php herramientas/empaquetar-cpanel.php --publico=public_html/crm   # otra carpeta pública
+php herramientas/empaquetar-cpanel.php --admin=admin --admin-nombre="Nombre"   # con la cuenta de administrador lista
 ```
 
 Se instala en el subdominio `crm.innovaseg.cl`. El zip separa lo público
@@ -39,4 +40,7 @@ Se instala en el subdominio `crm.innovaseg.cl`. El zip separa lo público
 `.htaccess` y `.user.ini`) de lo privado (`crm-fs-privado`: la API, `config.php`,
 cuentas y `datos/`), que queda fuera de la raíz web. Las plantillas están en `cpanel/`
 y la guía paso a paso en `docs/subir-a-cpanel.md` (va dentro del zip). El script se niega
-a armar el paquete si `config.php` u otro archivo trae una clave.
+a armar el paquete si `config.php` u otro archivo trae una clave. Con `--admin` el zip trae
+`datos/cuentas.db` con el administrador y una clave inicial aleatoria, que se muestra al armar
+y queda en un `.txt` junto al zip (nunca dentro del zip ni en git); el CRM obliga a cambiarla
+y a activar el segundo factor en el primer ingreso.

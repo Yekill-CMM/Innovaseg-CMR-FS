@@ -157,5 +157,41 @@ file_put_contents("$R/app/permisos-extra.php", '<?php $k = "sk-ant-api03-ABCDEFG
 chk($rc !== 0 && strpos($out, 'clave') !== false, "se niega si un archivo trae una clave de API: $out");
 unlink("$R/app/permisos-extra.php");
 
+/* ---------- 5. Cuenta de administrador inicial (--admin) ---------- */
+[$rc, $out] = correr("$B --admin=admin --actualizacion --salida=" . escapeshellarg("$T/dist7"));
+chk($rc !== 0 && strpos($out, 'instalación nueva') !== false, "--admin no se acepta en una actualización: $out");
+[$rc, $out] = correr("$B --admin=admin --admin-nombre=" . escapeshellarg('Persona Inventada') . " --salida=" . escapeshellarg("$T/dist8"));
+if (!is_file("$REPO/app/cuentas.php")) {
+    chk($rc !== 0 && strpos($out, 'cuentas.php') !== false, "sin cuentas por persona, --admin avisa y no arma: $out");
+} else {
+    chk($rc === 0, "se arma con --admin: $out");
+    preg_match('/Clave inicial: (\S+)/', $out, $m); $clave = $m[1] ?? '';
+    chk(strlen($clave) >= 12, 'muestra una clave inicial');
+    $z8 = glob("$T/dist8/*.zip"); $t8 = glob("$T/dist8/*-CLAVE-ADMIN.txt");
+    chk(count($z8) === 1 && count($t8) === 1, 'deja el zip y, aparte, el .txt con la clave');
+    chk(strpos(file_get_contents($t8[0]), $clave) !== false, 'el .txt trae la misma clave');
+    $zip->open($z8[0]);
+    chk($zip->locateName('crm-fs-privado/app/datos/cuentas.db') !== false, 'el zip trae datos/cuentas.db');
+    $todo = '';
+    for ($i = 0; $i < $zip->numFiles; $i++) { $todo .= $zip->getFromIndex($i); chk(strpos($zip->getNameIndex($i), 'CLAVE') === false, 'el .txt de la clave no va en el zip'); }
+    chk($clave !== '' && strpos($todo, $clave) === false, 'la clave en claro no aparece en ningún archivo del zip');
+    $H8 = "$T/home8"; $zip->extractTo($H8); $zip->close();
+    $pdo = new PDO('sqlite:' . "$H8/crm-fs-privado/app/datos/cuentas.db");
+    $r = $pdo->query("SELECT usuario, rol, admin, clave_temporal, totp_activo FROM usuarios")->fetchAll(PDO::FETCH_ASSOC);
+    chk(count($r) === 1 && $r[0]['usuario'] === 'admin' && $r[0]['rol'] === 'admin' && (int) $r[0]['admin'] === 1, 'una sola cuenta, admin, con rol administrador');
+    chk((int) $r[0]['clave_temporal'] === 1 && (int) $r[0]['totp_activo'] === 0, 'clave marcada como temporal y sin segundo factor todavía');
+    $pdo = null;
+    [$srv, $port] = servidor("$H8/crm.innovaseg.cl");
+    $post = function ($cuerpo) use ($port) {
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "X-CRM: 1\r\nContent-Type: application/json", 'content' => json_encode($cuerpo), 'ignore_errors' => true, 'timeout' => 20]]);
+        return json_decode((string) @file_get_contents("http://127.0.0.1:$port/api.php?accion=entrar", false, $ctx));
+    };
+    $j = $post(['usuario' => 'admin', 'clave' => $clave]);
+    chk(isset($j->paso) && $j->paso === 'nueva-clave', 'al primer ingreso con la clave inicial pide elegir una clave nueva: ' . json_encode($j));
+    $j = $post(['usuario' => 'admin', 'clave' => 'otra-clave-cualquiera']);
+    chk(!isset($j->paso), 'con otra clave no entra');
+    proc_terminate($srv);
+}
+
 echo "empaquetado: $ok correctas, $fallas fallas\n";
 exit($fallas ? 1 : 0);
