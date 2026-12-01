@@ -8,6 +8,11 @@
    la raíz web, y carga desde ahí la API real. Así config.php, las bases de datos,
    las cuentas y los respaldos nunca quedan al alcance del navegador.
 
+   Primer acceso: mientras no exista ninguna cuenta, el primer ingreso en la pantalla
+   «Entrar al CRM» crea al administrador con el usuario y la clave que se escriban ahí
+   (al menos 10 caracteres, con letras y números). Enseguida se pide activar el segundo
+   factor. Desde que existe una cuenta, esto queda cerrado.
+
    Reiniciar la clave del administrador sin Terminal: crea en crm-fs-privado un archivo
    llamado reiniciar-admin.txt (con el usuario adentro, o vacío para «admin») y abre el
    CRM. El puente deja una clave temporal nueva en crm-fs-privado/clave-admin.txt, borra
@@ -88,6 +93,45 @@ if (is_file($disparo) && is_file(rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php'))
         header('Cache-Control: no-store');
         echo json_encode(['error' => $msg], JSON_UNESCAPED_UNICODE);
         exit;
+    }
+}
+
+// Primer acceso (ver arriba): sin ninguna cuenta, el primer «entrar» define al administrador.
+if (($_GET['accion'] ?? '') === 'entrar' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && is_file(rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php')) {
+    $dirDatos = rtrim($CRM_PRIVADO, '/') . '/app/datos';
+    $contar = function () use ($dirDatos) {
+        if (!is_file("$dirDatos/cuentas.db")) return 0;
+        try { $p = new PDO('sqlite:' . "$dirDatos/cuentas.db", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); return (int) $p->query('SELECT COUNT(*) FROM usuarios')->fetchColumn(); }
+        catch (Throwable $x) { return strpos($x->getMessage(), 'no such table') !== false ? 0 : -1; }   // base ilegible: no se toca
+    };
+    if ($contar() === 0) {
+        $cuerpo = (string) file_get_contents('php://input');
+        if (($_SERVER['HTTP_X_CRM_GZIP'] ?? '') === '1') $cuerpo = (string) @gzdecode($cuerpo);
+        $in = json_decode($cuerpo);
+        $responder = function ($cod, $j) { http_response_code($cod); header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); echo json_encode($j, JSON_UNESCAPED_UNICODE); exit; };
+        if (is_object($in) && isset($in->usuario, $in->clave) && !isset($in->desafio) && ($_SERVER['HTTP_X_CRM'] ?? '') === '1') {
+            if (!is_dir($dirDatos) && !@mkdir($dirDatos, 0750, true)) $responder(500, ['error' => 'No se pudo crear la carpeta de datos. Revisa los permisos de crm-fs-privado.']);
+            $lock = fopen("$dirDatos/.lock-instalar", 'c');
+            if (!$lock || !flock($lock, LOCK_EX)) $responder(500, ['error' => 'No se pudo preparar la instalación. Intenta de nuevo.']);
+            if ($contar() === 0) {   // otra vez, ya con el candado: nadie se adelantó
+                date_default_timezone_set('America/Santiago');
+                require rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php';
+                $e = ctaValidarClave($in->clave);
+                if ($e) { flock($lock, LOCK_UN); $responder(400, ['error' => "Primer acceso: estás creando la cuenta de administrador. $e"]); }
+                $pdo = ctaAbrir($dirDatos);
+                if (!$pdo) { flock($lock, LOCK_UN); $responder(500, ['error' => 'Falta SQLite en el PHP del hosting (pdo_sqlite).']); }
+                [$e, $id] = ctaCrear($pdo, (object) ['usuario' => $in->usuario, 'nombre' => 'Administrador', 'rol' => 'admin', 'equipo' => '', 'admin' => true]);
+                if ($e) { flock($lock, LOCK_UN); $responder(400, ['error' => "Primer acceso: estás creando la cuenta de administrador. $e"]); }
+                $e = ctaCambiarClave($pdo, $id, $in->clave);
+                if ($e) { $pdo->prepare('DELETE FROM usuarios WHERE id = ?')->execute([$id]); flock($lock, LOCK_UN); $responder(400, ['error' => $e]); }
+                @file_put_contents("$dirDatos/instalacion.log", date('c') . ' Primer acceso: se creó la cuenta de administrador «' . ctaNormUsuario($in->usuario) . '» desde ' . ($_SERVER['REMOTE_ADDR'] ?? '?') . "\n", FILE_APPEND);
+                $pdo = null;
+            }
+            flock($lock, LOCK_UN); fclose($lock);
+            // Se repite la misma petición: ahora la atiende la API normal, que pide activar el segundo factor.
+            header('Location: ' . ($_SERVER['REQUEST_URI'] ?? 'api.php?accion=entrar'), true, 307);
+            exit;
+        }
     }
 }
 

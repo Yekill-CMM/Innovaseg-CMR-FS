@@ -85,50 +85,34 @@ cual. Lo que se puede ajustar:
 ahí está CRM_CLAVE: cámbiala por una de al menos 10 caracteres.)
 
 
-5. PRIMERA CUENTA (ADMINISTRADOR)
----------------------------------
-Si el zip se armó con --admin, la cuenta ya viene creada: salta al punto 6 y
-entra con el usuario y la clave inicial que mostró el script (también quedan en
-el archivo -CLAVE-ADMIN.txt junto al zip; ese archivo no se sube al servidor).
-    php herramientas/empaquetar-cpanel.php --admin=admin --admin-nombre="Nombre Apellido"
-Un zip con --admin trae datos/cuentas.db: úsalo solo para instalar desde cero,
-nunca para actualizar, porque reemplazaría todas las cuentas.
+5. PRIMER ACCESO: TU CUENTA DE ADMINISTRADOR
+--------------------------------------------
+El paquete no trae ninguna cuenta ni clave inicial, ni usuarios o datos de
+prueba. La primera persona que entra crea al administrador:
 
-Si el zip no trae la cuenta, créala en el servidor. Sin Terminal: crea un archivo
-vacío crm-fs-privado/reiniciar-admin.txt y abre el CRM (ver punto 8); si la
-cuenta admin no existe, se crea y su clave queda en crm-fs-privado/clave-admin.txt.
-Con la Terminal de cPanel (Avanzado > Terminal):
+1. Abre https://crm.innovaseg.cl. Sale «Entrar al CRM».
+2. Escribe el usuario que quieras para el administrador (por ejemplo admin) y
+   la clave que vas a usar: al menos 10 caracteres, con letras y números.
+3. El CRM crea la cuenta con esos datos y te pide activar el segundo factor con
+   una aplicación de autenticación (Google Authenticator, Microsoft
+   Authenticator o similar). Escanea o copia la clave que muestra y escribe el
+   código de 6 dígitos.
+4. Listo. Desde que existe esa cuenta, el primer acceso queda cerrado: nadie más
+   puede crear un administrador así. Queda anotado en
+   crm-fs-privado/app/datos/instalacion.log.
 
-    cd ~/crm-fs-privado
-    php herramientas/cuentas.php crear-admin admin "Nombre Apellido"
-
-Muestra una clave temporal UNA sola vez: cópiala.
-
-Si el comando php de la terminal es de otra versión, usa la ruta completa, por
-ejemplo /opt/cpanel/ea-php82/root/usr/bin/php (cambia 82 por tu versión).
-
-¿Tu hosting no tiene Terminal? Usa una tarea cron de una sola vez:
-1. cPanel > Trabajos de cron > «Una vez por minuto».
-2. Comando:
-     cd ~/crm-fs-privado && php herramientas/cuentas.php crear-admin admin "Nombre Apellido" > ~/crm-fs-privado/clave-admin.txt 2>&1
-3. Espera un par de minutos y BORRA el trabajo de cron.
-4. Abre ~/crm-fs-privado/clave-admin.txt, copia la clave y borra el archivo.
-   Si el cron alcanzó a correr dos veces, el archivo dirá que la cuenta ya
-   existe; en ese caso pide una clave nueva con «clave admin» (ver punto 8).
+OJO: mientras nadie haya entrado, cualquiera que abra la dirección podría ser
+ese primer administrador. Haz el primer acceso apenas termines de subir. Si
+vas a demorar, protege la carpeta del subdominio con cPanel > Privacidad de
+directorios mientras tanto, y quita la protección al terminar.
 
 
-6. ENTRAR Y DEJARLO ANDANDO
----------------------------
-1. Abre https://crm.innovaseg.cl
-2. Entra con el usuario y la clave temporal. Te pide una clave propia y activar
-   el segundo factor con una aplicación de autenticación (Google Authenticator,
-   Microsoft Authenticator o similar).
-3. El CRM parte con una base nueva y vacía: sin empresas, contactos, prospectos
-   ni oportunidades. Si alguna vez ves datos de ejemplo (empresas inventadas
-   como «Solar Andes»), es que no entraste o que la base no se cargó: entra con
-   tu usuario y, si siguen ahí, usa Configuración > «Empezar con mis datos».
-   Para traer una cartera existente: Configuración > «Restaurar respaldo».
-4. En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario, rol
+6. DEJARLO ANDANDO
+------------------
+1. El CRM parte con una base nueva y vacía: sin empresas, contactos, prospectos
+   ni oportunidades, y nunca muestra datos de ejemplo.
+2. Para traer una cartera existente: Configuración > «Restaurar respaldo».
+3. En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario, rol
    y subgerencia. Cada una recibe su clave temporal para entregarla a la persona.
 
 
@@ -151,7 +135,7 @@ Desde la Terminal, en ~/crm-fs-privado:
     php herramientas/cuentas.php segundo-factor <usuario>    si perdió el celular
 
 Sin Terminal (clave olvidada, cuenta bloqueada o «Usuario o clave incorrectos»
-con la clave inicial): crea en crm-fs-privado un archivo reiniciar-admin.txt
+al entrar): crea en crm-fs-privado un archivo reiniciar-admin.txt
 (Administrador de archivos > + Archivo), escribe adentro el usuario (o déjalo
 vacío para «admin») y abre el CRM. Sale un aviso; en crm-fs-privado aparece
 clave-admin.txt con una clave temporal nueva, la carpeta que el CRM está usando

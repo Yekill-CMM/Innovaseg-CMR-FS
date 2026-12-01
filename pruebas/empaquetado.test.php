@@ -64,7 +64,13 @@ foreach ($nombres as $n) {
     chk(!preg_match('/\.(db|json|txt|log|lock|tmp)$|\.json\.php$/', $n) || $n === 'LEEME-INSTALACION.txt' || $n === 'crm-fs-privado/app/datos/crm.json.php', "sin bases, JSON ni sueltos: $n");
     chk(strpos($n, 'demo') === false && strpos($n, 'empaquetar') === false && strpos($n, 'pruebas/') === false && strpos($n, 'docs/') === false, "sin demo, pruebas ni documentos internos: $n");
 }
-chk($zip->getFromName('crm.innovaseg.cl/index.html') === file_get_contents("$REPO/app/index.html"), 'index.html es el del programa, sin cambios');
+$idxPaq = $zip->getFromName('crm.innovaseg.cl/index.html'); $idxOrig = file_get_contents("$REPO/app/index.html");
+chk(strpos($idxPaq, 'function seed(){return crmVacio()}') !== false && strpos($idxPaq, 'function seedEjemplos(){') !== false, 'index.html empaquetado: seed() devuelve una base vacía');
+chk(str_replace([preg_replace('/function seed\(\)\{return crmVacio\(\)\}\nfunction seedEjemplos\(\)\{.*/s', '', substr($idxPaq, strpos($idxPaq, 'function crmVacio(){'))), "function seed(){return crmVacio()}\nfunction seedEjemplos(){"], ['', 'function seed(){'], $idxPaq) === $idxOrig, 'index.html empaquetado: fuera de eso, idéntico al del programa');
+file_put_contents("$T/index-paquete.html", $idxPaq);
+[$rc, $out] = correr('node ' . escapeshellarg(__DIR__ . '/empaquetado-pantalla.test.js') . ' ' . escapeshellarg("$T/index-paquete.html") . ' ' . escapeshellarg("$REPO/app/index.html"));
+echo $out, "\n";
+chk($rc === 0, 'la pantalla empaquetada no muestra datos de ejemplo (jsdom)');
 chk($zip->getFromName('crm-fs-privado/app/api.php') === file_get_contents("$REPO/app/api.php"), 'la API privada es la del programa, sin cambios');
 $ht = $zip->getFromName('crm.innovaseg.cl/.htaccess');
 chk(strpos($ht, 'RewriteRule !^(index\.html|api\.php)?$ - [F,L]') !== false, '.htaccess público: lista blanca con solo index.html y api.php');
@@ -170,58 +176,51 @@ file_put_contents("$R/app/permisos-extra.php", '<?php $k = "sk-ant-api03-ABCDEFG
 chk($rc !== 0 && strpos($out, 'clave') !== false, "se niega si un archivo trae una clave de API: $out");
 unlink("$R/app/permisos-extra.php");
 
-/* ---------- 5. Cuenta de administrador inicial (--admin) ---------- */
-[$rc, $out] = correr("$B --admin=admin --actualizacion --salida=" . escapeshellarg("$T/dist7"));
-chk($rc !== 0 && strpos($out, 'instalación nueva') !== false, "--admin no se acepta en una actualización: $out");
-[$rc, $out] = correr("$B --admin=admin --admin-nombre=" . escapeshellarg('Persona Inventada') . " --salida=" . escapeshellarg("$T/dist8"));
-if (!is_file("$REPO/app/cuentas.php")) {
-    chk($rc !== 0 && strpos($out, 'cuentas.php') !== false, "sin cuentas por persona, --admin avisa y no arma: $out");
-} else {
-    chk($rc === 0, "se arma con --admin: $out");
-    preg_match('/Clave inicial: (\S+)/', $out, $m); $clave = $m[1] ?? '';
-    chk(strlen($clave) >= 12, 'muestra una clave inicial');
-    $z8 = glob("$T/dist8/*.zip"); $t8 = glob("$T/dist8/*-CLAVE-ADMIN.txt");
-    chk(count($z8) === 1 && count($t8) === 1, 'deja el zip y, aparte, el .txt con la clave');
-    chk(strpos(file_get_contents($t8[0]), $clave) !== false, 'el .txt trae la misma clave');
-    $zip->open($z8[0]);
-    chk($zip->locateName('crm-fs-privado/app/datos/cuentas.db') !== false, 'el zip trae datos/cuentas.db');
-    $todo = '';
-    for ($i = 0; $i < $zip->numFiles; $i++) { $todo .= $zip->getFromIndex($i); chk(strpos($zip->getNameIndex($i), 'CLAVE') === false, 'el .txt de la clave no va en el zip'); }
-    chk($clave !== '' && strpos($todo, $clave) === false, 'la clave en claro no aparece en ningún archivo del zip');
-    $H8 = "$T/home8"; $zip->extractTo($H8); $zip->close();
-    $pdo = new PDO('sqlite:' . "$H8/crm-fs-privado/app/datos/cuentas.db");
-    $r = $pdo->query("SELECT usuario, rol, admin, clave_temporal, totp_activo FROM usuarios")->fetchAll(PDO::FETCH_ASSOC);
-    chk(count($r) === 1 && $r[0]['usuario'] === 'admin' && $r[0]['rol'] === 'admin' && (int) $r[0]['admin'] === 1, 'una sola cuenta, admin, con rol administrador');
-    chk((int) $r[0]['clave_temporal'] === 1 && (int) $r[0]['totp_activo'] === 0, 'clave marcada como temporal y sin segundo factor todavía');
-    $pdo = null;
-    [$srv, $port] = servidor("$H8/crm.innovaseg.cl");
-    $post = function ($cuerpo) use ($port) {
-        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "X-CRM: 1\r\nContent-Type: application/json", 'content' => json_encode($cuerpo), 'ignore_errors' => true, 'timeout' => 20]]);
-        return json_decode((string) @file_get_contents("http://127.0.0.1:$port/api.php?accion=entrar", false, $ctx));
+/* ---------- 5. Sin usuarios precargados; primer acceso define al administrador ---------- */
+[$rc, $out] = correr("$B --admin=admin --salida=" . escapeshellarg("$T/dist7"));
+chk($rc !== 0, 'ya no existe la opción --admin');
+$zip->open($zips[0]);
+chk($zip->locateName('crm-fs-privado/app/datos/cuentas.db') === false, 'el zip no trae cuentas (ni admin ni usuarios de prueba)');
+$zip->close();
+if (is_file("$REPO/app/cuentas.php")) {
+    if (is_dir("$H5/public_html/crm-fs-privado")) rename("$H5/public_html/crm-fs-privado", "$H5/crm-fs-privado");
+    [$srv, $port] = servidor("$H5/public_html");   // instalación del punto 2b: public_html/crm, privada en el inicio
+    $post = function ($cuerpo, $seguir = true) use ($port) {
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "X-CRM: 1\r\nContent-Type: application/json", 'content' => json_encode($cuerpo), 'ignore_errors' => true, 'timeout' => 20, 'follow_location' => 0]]);
+        $r = @file_get_contents("http://127.0.0.1:$port/crm/api.php?accion=entrar", false, $ctx);
+        preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0] ?? '', $m); $c = (int) ($m[1] ?? 0);
+        if ($c === 307 && $seguir) return ($GLOBALS['__post'])($cuerpo, false);   // como fetch: repite la petición
+        return [$c, json_decode((string) $r)];
     };
-    $j = $post(['usuario' => 'admin', 'clave' => $clave]);
-    chk(isset($j->paso) && $j->paso === 'nueva-clave', 'al primer ingreso con la clave inicial pide elegir una clave nueva: ' . json_encode($j));
-    $j = $post(['usuario' => 'admin', 'clave' => 'otra-clave-cualquiera']);
-    chk(!isset($j->paso), 'con otra clave no entra');
+    $GLOBALS['__post'] = $post;
+    $D5 = "$H5/crm-fs-privado/app/datos";
+    [$c, $j] = $post(['usuario' => 'admin', 'clave' => 'corta1']);
+    chk($c === 400 && strpos($j->error ?? '', 'Primer acceso') !== false, 'primer acceso con clave débil: avisa y no crea nada');
+    [$c, $j] = $post(['usuario' => 'admin', 'clave' => 'Clave-Inventada-2026']);
+    chk($c === 200 && ($j->paso ?? '') === 'activar', 'primer acceso: crea al administrador y pide activar el segundo factor: ' . json_encode($j));
+    $pdo = new PDO('sqlite:' . "$D5/cuentas.db");
+    $r = $pdo->query('SELECT usuario, rol, admin, clave_temporal FROM usuarios')->fetchAll(PDO::FETCH_ASSOC); $pdo = null;
+    chk(count($r) === 1 && $r[0]['usuario'] === 'admin' && $r[0]['rol'] === 'admin' && (int) $r[0]['admin'] === 1 && (int) $r[0]['clave_temporal'] === 0, 'queda una sola cuenta, administrador, con la clave elegida');
+    chk(strpos((string) @file_get_contents("$D5/instalacion.log"), 'administrador «admin»') !== false, 'queda registrado en instalacion.log');
+    [$c, $j] = $post(['usuario' => 'intruso', 'clave' => 'Otra-Clave-Inventada-1']);
+    chk($c !== 200 || !isset($j->paso), 'con una cuenta creada, el primer acceso queda cerrado');
+    $pdo = new PDO('sqlite:' . "$D5/cuentas.db");
+    chk((int) $pdo->query('SELECT COUNT(*) FROM usuarios')->fetchColumn() === 1, 'no se creó una segunda cuenta'); $pdo = null;
     // Reinicio sin Terminal: reiniciar-admin.txt en la carpeta privada
-    file_put_contents("$H8/crm-fs-privado/reiniciar-admin.txt", "admin\n");
-    [$c, $txt] = pedir($port, '/api.php?accion=rev');
+    file_put_contents("$H5/crm-fs-privado/reiniciar-admin.txt", "admin\n");
+    [$c, $txt] = pedir($port, '/crm/api.php?accion=rev');
     chk($c === 503 && strpos($txt, 'clave-admin.txt') !== false, "con reiniciar-admin.txt el puente reinicia y avisa: $txt");
-    chk(!is_file("$H8/crm-fs-privado/reiniciar-admin.txt"), 'borra reiniciar-admin.txt (una sola vez)');
-    $info = (string) @file_get_contents("$H8/crm-fs-privado/clave-admin.txt");
+    chk(!is_file("$H5/crm-fs-privado/reiniciar-admin.txt"), 'borra reiniciar-admin.txt (una sola vez)');
+    $info = (string) @file_get_contents("$H5/crm-fs-privado/clave-admin.txt");
     preg_match('/Clave temporal: (\S+)/', $info, $m2); $nueva = $m2[1] ?? '';
-    chk($nueva !== '' && $nueva !== $clave, 'deja una clave temporal nueva en clave-admin.txt');
+    chk($nueva !== '', 'deja una clave temporal nueva en clave-admin.txt');
     chk(strpos($info, 'Carpeta privada en uso:') !== false && strpos($info, 'admin (admin)') !== false, 'clave-admin.txt dice qué carpeta usa y qué cuentas hay');
-    chk(!isset($post(['usuario' => 'admin', 'clave' => $clave])->paso), 'la clave anterior ya no sirve');
-    $j = $post(['usuario' => 'admin', 'clave' => $nueva]);
-    chk(isset($j->paso) && $j->paso === 'nueva-clave', 'con la clave del reinicio entra y pide clave nueva');
-    [$c] = pedir($port, '/api.php?accion=rev');
+    [$c, $j] = $post(['usuario' => 'admin', 'clave' => 'Clave-Inventada-2026']);
+    chk(!isset($j->paso), 'la clave anterior ya no sirve');
+    [$c, $j] = $post(['usuario' => 'admin', 'clave' => $nueva]);
+    chk(($j->paso ?? '') === 'nueva-clave', 'con la clave del reinicio entra y pide clave nueva');
+    [$c] = pedir($port, '/crm/api.php?accion=rev');
     chk($c !== 503, 'sin el archivo, el puente vuelve a la API normal');
-    // Si la cuenta no existe, se crea
-    file_put_contents("$H8/crm-fs-privado/reiniciar-admin.txt", "jefe.prueba");
-    pedir($port, '/api.php?accion=rev');
-    $info = (string) @file_get_contents("$H8/crm-fs-privado/clave-admin.txt");
-    chk(strpos($info, 'se creó como administrador') !== false && strpos($info, 'jefe.prueba (admin)') !== false, 'si la cuenta no existe la crea como administrador');
     proc_terminate($srv);
 }
 

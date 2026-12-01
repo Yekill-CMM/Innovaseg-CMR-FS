@@ -7,11 +7,6 @@
      php herramientas/empaquetar-cpanel.php --actualizacion     sin config.php ni datos (para actualizar)
      php herramientas/empaquetar-cpanel.php --ref=<rama|commit> desde una rama o commit de git, sin cambiarse de rama
      php herramientas/empaquetar-cpanel.php --salida=<carpeta>  dónde dejar el zip (por defecto dist/)
-     php herramientas/empaquetar-cpanel.php --admin=<usuario> [--admin-nombre="Nombre Apellido"]
-                                                                trae lista la cuenta de administrador con una clave
-                                                                inicial aleatoria (se cambia en el primer ingreso).
-                                                                La clave se muestra y queda en un .txt junto al zip,
-                                                                nunca dentro del zip ni en git. Solo instalación nueva.
      php herramientas/empaquetar-cpanel.php --publico=<carpeta> carpeta pública dentro del zip (por defecto
                                                                 crm.innovaseg.cl, la raíz del subdominio;
                                                                 para una subcarpeta: --publico=public_html/crm)
@@ -29,19 +24,15 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 date_default_timezone_set('America/Santiago');
 
 $RAIZ = dirname(__DIR__);
-$publico = 'crm.innovaseg.cl'; $admin = null; $adminNombre = 'Administrador';
+$publico = 'crm.innovaseg.cl';
 $ref = null; $salida = $RAIZ . '/dist'; $actualizacion = false;
 foreach (array_slice($argv, 1) as $a) {
     if (strpos($a, '--ref=') === 0) $ref = substr($a, 6);
     elseif (strpos($a, '--salida=') === 0) $salida = substr($a, 9);
     elseif (strpos($a, '--publico=') === 0) $publico = trim(substr($a, 10), '/');
-    elseif (strpos($a, '--admin=') === 0) $admin = substr($a, 8);
-    elseif (strpos($a, '--admin-nombre=') === 0) $adminNombre = substr($a, 15);
     elseif ($a === '--actualizacion') $actualizacion = true;
     else { fwrite(STDERR, "Opción desconocida: $a\nUso: php herramientas/empaquetar-cpanel.php [--actualizacion] [--ref=<rama|commit>] [--salida=<carpeta>] [--publico=<carpeta>]\n"); exit(1); }
 }
-if ($admin !== null && $actualizacion) { fwrite(STDERR, "--admin solo va en una instalación nueva: en una actualización pisaría las cuentas del servidor.\n"); exit(1); }
-if ($admin !== null && !preg_match('/^[A-Za-z0-9._@-]{3,60}$/', $admin)) { fwrite(STDERR, "--admin: usuario de 3 a 60 caracteres, sin espacios.\n"); exit(1); }
 if (!preg_match('#^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$#', $publico) || strpos($publico, '..') !== false || preg_match('#^crm-fs-privado(/|$)#', $publico)) {
     fwrite(STDERR, "--publico debe ser una carpeta simple, como crm.innovaseg.cl o public_html/crm.\n"); exit(1);
 }
@@ -155,27 +146,14 @@ if (!$actualizacion && isset($hay['app/cuentas.php'])) {
     $contenidos[$PRIV . 'app/datos/crm.json.php'] = "<?php exit; ?>\n" . json_encode(['rev' => 1, 'savedAt' => $ms, 'data' => $vacio], JSON_UNESCAPED_UNICODE);
 }
 
-/* ---------- Cuenta de administrador inicial (opcional) ---------- */
-$claveAdmin = null;
-if ($admin !== null) {
-    if (!isset($hay['app/cuentas.php'])) { fwrite(STDERR, "--admin necesita cuentas por persona (app/cuentas.php), que esta versión no tiene.\n"); exit(1); }
-    // Se crea con el cuentas.php del mismo origen, en un proceso aparte y una carpeta temporal.
-    $tmpA = sys_get_temp_dir() . '/crm-fs-admin-' . bin2hex(random_bytes(6));
-    mkdir("$tmpA/datos", 0700, true);
-    file_put_contents("$tmpA/cuentas.php", $leer('app/cuentas.php'));
-    file_put_contents("$tmpA/crear.php", '<?php date_default_timezone_set("America/Santiago"); require __DIR__ . "/cuentas.php";
-$pdo = ctaAbrir(__DIR__ . "/datos"); if (!$pdo) { fwrite(STDERR, "Falta SQLite en este PHP (pdo_sqlite).\n"); exit(1); }
-[$e, $id, $clave] = ctaCrear($pdo, (object) ["usuario" => $argv[1], "nombre" => $argv[2], "rol" => "admin", "equipo" => "", "admin" => true]);
-if ($e) { fwrite(STDERR, $e . "\n"); exit(1); }
-$pdo->exec("PRAGMA wal_checkpoint(TRUNCATE)"); $pdo->exec("PRAGMA journal_mode=DELETE"); $pdo = null;
-echo $clave;');
-    $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$tmpA/crear.php") . ' ' . escapeshellarg($admin) . ' ' . escapeshellarg($adminNombre);
-    $claveAdmin = trim((string) shell_exec($cmd . ' 2>&1'));
-    $db = @file_get_contents("$tmpA/datos/cuentas.db");
-    exec('rm -rf ' . escapeshellarg($tmpA));
-    if ($db === false || $db === '' || $claveAdmin === '' || strpos($claveAdmin, "\n") !== false || strlen($claveAdmin) > 40) { fwrite(STDERR, "No se pudo crear la cuenta de administrador: $claveAdmin\n"); exit(1); }
-    $contenidos[$PRIV . 'app/datos/cuentas.db'] = $db;
-}
+/* ---------- Pantalla sin datos de ejemplo ----------
+   index.html trae una cartera inventada (seed) que se muestra mientras no hay datos del
+   servidor, incluso antes de iniciar sesión. En el paquete, seed() devuelve una base vacía:
+   nunca se ve una empresa, contacto u oportunidad que no sea de la instalación. */
+$idx = $contenidos[$PUB . 'index.html'];
+if (substr_count($idx, 'function seed(){') !== 1) { fwrite(STDERR, "index.html: no se encontró exactamente un «function seed(){»; no se puede quitar la cartera de ejemplo.\n"); exit(1); }
+$vacio = "function crmVacio(){return{v:5,mode:'demo',lastBackup:'',plans:[],users:[{id:'u1',name:'Administrador',role:'admin',roleLabel:'Administrador'}],currentUser:'u1',companies:[],contacts:[],leads:[],opps:[],activities:[],tasks:[],offers:[],invoices:[],recepciones:[],config:configDefault(),audit:[],seq:{opp:0,offer:0,lead:0}}}\n";
+$contenidos[$PUB . 'index.html'] = str_replace('function seed(){', $vacio . "function seed(){return crmVacio()}\nfunction seedEjemplos(){", $idx);
 
 /* ---------- Zip ---------- */
 if (!is_dir($salida) && !@mkdir($salida, 0755, true)) { fwrite(STDERR, "No se pudo crear la carpeta $salida\n"); exit(1); }
@@ -210,10 +188,4 @@ echo ($actualizacion ? "Tipo: actualización (sin config.php; no toca datos/)\n"
 echo "Origen: " . ($ref !== null ? "$ref ($version)" : "carpeta actual ($version)") . "\n";
 echo count($contenidos) . " archivos:\n";
 foreach (array_keys($contenidos) as $d) echo "  $d\n";
-if ($claveAdmin !== null) {
-    $txt = preg_replace('/\.zip$/', '-CLAVE-ADMIN.txt', $zipRuta);
-    file_put_contents($txt, "CRM FS - cuenta de administrador inicial\nPaquete: $nombre\nUsuario: " . strtolower($admin) . "\nClave inicial: $claveAdmin\n\nAl primer ingreso el CRM pide elegir una clave propia y activar el segundo factor.\nNo subas este archivo al servidor. Bórralo cuando hayas entrado.\n");
-    @chmod($txt, 0600);
-    echo "Cuenta de administrador: " . strtolower($admin) . "\nClave inicial: $claveAdmin   (también en $txt; se cambia en el primer ingreso)\n";
-}
 if (!isset($hay['app/cuentas.php'])) echo "Aviso: esta versión no tiene cuentas por persona (app/cuentas.php); usa una sola clave en config.php.\n";
