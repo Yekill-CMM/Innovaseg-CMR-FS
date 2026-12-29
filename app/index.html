@@ -2232,7 +2232,7 @@ function viewReports(){
  if(UI.repTab==='conv')return repTabs()+viewConvReport();
  return repTabs()+viewReportsOpps();
 }
-function repTabs(){return `<div class="page-h"><div><h1>Reportes</h1><p class="sub">${esc(alcanceLabel())}.</p></div><div class="d-actions">${alcanceSel()}<div class="seg" role="tablist" aria-label="Reporte">${[['opps','Oportunidades'],['fact','Facturación de Booking'],['conv','Prospectos convertidos'],['prosp','Prospección y actividades']].map(([v,l])=>`<button class="${(UI.repTab||'opps')===v?'on':''}" data-action="repTab" data-v="${v}">${l}</button>`).join('')}</div></div></div>`}
+function repTabs(){return `<div class="page-h"><div><h1>Reportes</h1><p class="sub">${esc(alcanceLabel())}.</p></div><div class="d-actions">${puedeBase()?'<button class="btn" data-action="dlBase" title="Excel con una hoja por tabla, para analizar en otra herramienta. Incluye a toda la gerencia.">Descargar base de datos</button>':''}${alcanceSel()}<div class="seg" role="tablist" aria-label="Reporte">${[['opps','Oportunidades'],['fact','Facturación de Booking'],['conv','Prospectos convertidos'],['prosp','Prospección y actividades']].map(([v,l])=>`<button class="${(UI.repTab||'opps')===v?'on':''}" data-action="repTab" data-v="${v}">${l}</button>`).join('')}</div></div></div>`}
 /* ---------- Informe: oportunidades cerradas (Booking) y su facturación ---------- */
 // Período del informe = año de facturación (fecha de la factura). Por defecto el año en curso; '' = todo.
 const factYear=()=>UI.repFactYear===null?todayIso.slice(0,4):UI.repFactYear;
@@ -2779,6 +2779,7 @@ const ACTIONS={
  export:d=>doExport(d.what),
  exportFunnel:()=>exportFunnel(),
  dlFunnel:()=>dlFunnel(),
+ dlBase:()=>dlBase(),
  dlExport:()=>{if(LAST_EXPORT)downloadCSV(LAST_EXPORT.name,LAST_EXPORT.rows)},
  askKey:()=>pedirEntrada(''),
  miCuenta:()=>miCuenta(),
@@ -3056,7 +3057,7 @@ const xlsSerial=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(d||'');return m?Math
 const PL_FMT={fecha:1,pct:2,num:3,mes:5};
 function plXlsx(hojas){const NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main',X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',OD='http://schemas.openxmlformats.org/officeDocument/2006/relationships',PK='http://schemas.openxmlformats.org/package/2006';
  const cell=(ref,v,t)=>{if(v===''||v==null)return '';if(t==='fecha'||t==='mes'){const n=xlsSerial(v);return n==null?`<c r="${ref}" t="inlineStr"><is><t>${xmlEsc(v)}</t></is></c>`:`<c r="${ref}" s="${PL_FMT[t]}"><v>${n}</v></c>`}
-  if(typeof v==='number')return `<c r="${ref}" s="${PL_FMT[t]||0}"><v>${v}</v></c>`;return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`};
+  if(typeof v==='number')return `<c r="${ref}" s="${PL_FMT[t]||0}"><v>${v}</v></c>`;return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(String(v).slice(0,32000))}</t></is></c>`};   // Excel admite 32.767 caracteres por celda
  const hoja=h=>{const n=h.cols.length,rango=`A1:${xlsCol(n-1)}${h.filas.length+1}`;
   return `${X}<worksheet xmlns="${NS}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${h.cols.map((c,i)=>`<col min="${i+1}" max="${i+1}" width="${/^(Cliente|Observ|Temas|Acuerdos|Faltan)/.test(c[1])?48:18}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1">${h.cols.map((c,i)=>`<c r="${xlsCol(i)}1" t="inlineStr" s="4"><is><t>${xmlEsc(c[1])}</t></is></c>`).join('')}</row>${h.filas.map((f,j)=>`<row r="${j+2}">${f.map((v,i)=>cell(xlsCol(i)+(j+2),v,h.cols[i][2])).join('')}</row>`).join('')}</sheetData><autoFilter ref="${rango}"/></worksheet>`};
  return zipStore([
@@ -3077,6 +3078,36 @@ function exportFunnel(){
  openModal(`<h1 style="font-size:20px">Exportar planilla 2027</h1><p class="sub sm">${filas.length} oportunidades y ${reus.length} reuniones de ${esc(al)}, con las columnas y formatos del Excel de Oportunidades 2027, calculadas incluidas. Es un informe: los cambios se hacen en el CRM.</p><textarea id="exportTa" readonly style="width:100%;height:180px;margin-top:10px;font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface-2);color:var(--ink)">${esc(tsv)}</textarea><div class="form-foot"><button class="btn" data-action="closeModal">Cerrar</button><button class="btn" data-action="copyExport">Copiar para Excel</button><button class="btn pri" data-action="dlFunnel">Descargar Excel</button></div>`)}
 async function dlFunnel(){if(!LAST_FG)return;const r=await fileSave(LAST_FG.name,plXlsx(LAST_FG.hojas));
  if(r==='ok')toast('Excel descargado.');else if(r==='declined')toast('Descarga cancelada.');else if(r==='busy')toast('Ya hay una descarga esperando tu confirmación.');else toast('La descarga no está disponible en esta vista. Usa «Copiar para Excel».')}
+
+/* Base de datos completa para análisis externos (Excel, Power BI u otra herramienta): una hoja por tabla, con el id de cada
+   registro para relacionarlas. Solo gerente y administrador, que ya reciben todo del servidor (permVista); no depende del
+   selector de alcance. No lleva usuarios de ingreso, claves, segundos factores ni sesiones: nunca llegan al navegador. */
+const puedeBase=()=>esAdmin()||me().role==='gerente';
+function baseHojas(){
+ const T=(h,f,t='txt')=>['',h,t,f],em=f=>x=>cname(f(x)),eq=id=>(byId(S.users,id)||{}).equipo||'',op=id=>byId(S.opps,id)||{},co=o=>T('Empresa',em(o));
+ const resp=k=>[T('ID responsable',x=>x[k]),T('Responsable',x=>x[k]?uname(x[k]):''),T('Subgerencia',x=>eq(x[k]))];
+ const VIN={opp:'Oportunidad',lead:'Prospecto',company:'Empresa',offer:'Oferta',contact:'Contacto'},ref=x=>{const r=x.entityId&&({opp:S.opps,lead:S.leads,offer:S.offers}[x.entityType]||[]).find(r=>r.id===x.entityId);return r?r.code||'':''};
+ const vinc=[T('Vinculada a',x=>VIN[x.entityType]||x.entityType),T('ID vínculo',x=>x.entityId),T('Código',ref)];
+ const hoja=(nombre,filas,cols)=>({nombre,cols:cols.map((c,i)=>[xlsCol(i),c[1],c[2]]),filas:filas.map(x=>cols.map(c=>plRed(c[3](x),c[2])))});
+ const calc=new Map(),c27=o=>{if(!calc.has(o))calc.set(o,calcOpp(o));return calc.get(o)};
+ const reus=S.activities.filter(a=>esReunion(a)&&!isSysAct(a)),val=new Map(reus.map(a=>[a,reuValores(a)]));
+ return[
+  hoja('Personas',S.users,[T('ID persona',u=>u.id),T('Nombre',u=>u.name),T('Rol',u=>u.roleLabel||u.role),T('Subgerencia',u=>u.equipo),T('Activa',u=>u.activo===false?'No':'Sí'),T('Meta mensual',u=>Number((S.config.targets||{})[u.id])||'','num')]),
+  hoja('Empresas',S.companies,[T('ID empresa',c=>c.id),T('Razón social',c=>c.legalName),T('Nombre comercial',c=>c.tradeName),T('RUT',c=>c.rut),T('Industria',c=>c.industry),T('Región',c=>c.region),T('Ciudad',c=>c.city),T('Relación',c=>c.relation),T('Potencial',c=>c.potential),T('Nivel',c=>c.level),T('Origen',c=>c.source),...resp('ownerId'),T('Creada',c=>c.createdAt,'fecha')]),
+  hoja('Sitios',S.companies.flatMap(c=>(c.sites||[]).map(s=>({...s,c}))),[T('ID sitio',s=>s.id),T('ID empresa',s=>s.c.id),co(s=>s.c.id),T('Sitio',s=>s.name),T('Tipo',s=>s.type),T('Ciudad',s=>s.city),T('Dirección',s=>s.address)]),
+  hoja('Contactos',S.contacts,[T('ID contacto',k=>k.id),T('ID empresa',k=>k.companyId),co(k=>k.companyId),T('Nombre',k=>k.firstName),T('Apellido',k=>k.lastName),T('Cargo',k=>k.position),T('Área',k=>k.area),T('Rol en la decisión',k=>k.decisionRole),T('Influencia',k=>k.influence,'num'),T('Relación',k=>k.relationship),T('Email',k=>k.email),T('Teléfono',k=>k.phone),T('Creado',k=>k.createdAt,'fecha')]),
+  hoja('Prospectos',S.leads,[T('ID prospecto',l=>l.id),T('Código prospecto',l=>l.code),T('Nombre',l=>l.name),T('ID empresa',l=>l.companyId),co(l=>l.companyId),T('ID contacto',l=>l.contactId),T('Etapa',l=>l.stage),T('Origen',l=>l.source),T('Potencial',l=>l.potential),T('Puntaje',l=>score(l).total,'num'),T('Necesidad',l=>l.problem),T('Servicio',l=>l.service),...resp('ownerId'),T('Próxima acción',l=>l.nextAction),T('Fecha próxima acción',l=>l.nextActionDate,'fecha'),T('ID oportunidad',l=>l.oppId),T('Creado',l=>l.createdAt,'fecha')]),
+  hoja('Oportunidades',S.opps,[T('ID oportunidad',o=>o.id),T('Código OP',o=>o.code),T('ID empresa',o=>o.companyId),co(o=>o.companyId),T('ID sitio',o=>o.siteId),T('ID prospecto',o=>o.leadId),...resp('ownerId'),T('Estado',o=>({abierta:'Abierta',ganada:'Booking',perdida:'Cerrada sin venta'})[o.status]||o.status),T('Valor',o=>tcv(o),'num'),T('Fecha Booking',o=>o.wonAt,'fecha'),T('Contrato u OC',o=>o.wonDoc),T('Fecha de cierre sin venta',o=>o.lostAt,'fecha'),T('Comentario de cierre',o=>o.lossComment),T('Facturado neto',o=>invoicedNet(oppInvoices(o.id)),'num'),
+   ...PL_COLS.filter(c=>!['BA','BB'].includes(c[0])).map(([c,h,t,f])=>c==='A'?T('ID del Excel',idExcel):T(h,o=>o.x?f(o,c27(o)):h==='Cliente / oportunidad'?o.name:'',t))]),
+  hoja('Cambios de etapa',S.opps.flatMap(o=>(o.history||[]).map(h=>({...h,o}))),[T('ID oportunidad',h=>h.o.id),T('Código OP',h=>h.o.code),T('Desde',h=>(stageOf(h.from)||{}).name||h.from),T('Hacia',h=>(stageOf(h.to)||{}).name||h.to),T('Fecha',h=>h.date,'fecha'),T('Persona',h=>h.by?uname(h.by):''),T('Días en la etapa anterior',h=>h.days,'num')]),
+  hoja('Reuniones',reus,[T('ID actividad',a=>a.id),T('ID empresa',a=>a.companyId),...PR_COLS.map(([,h,t,f])=>T(h,a=>f(val.get(a),a),t))]),
+  hoja('Actividades',S.activities.filter(a=>!isSysAct(a)),[T('ID actividad',a=>a.id),T('Fecha',a=>a.date,'fecha'),T('Tipo',a=>a.type),...vinc,T('ID empresa',a=>a.companyId),co(a=>a.companyId),...resp('userId'),T('Descripción',a=>a.desc),T('Resultado',a=>a.result),T('Próxima acción',a=>a.nextAction),T('Fecha próxima acción',a=>a.nextActionDate,'fecha')]),
+  hoja('Tareas',S.tasks,[T('ID tarea',t=>t.id),T('Tarea',t=>t.title),T('Estado',t=>t.status),T('Prioridad',t=>t.priority),T('Vence',t=>t.due,'fecha'),T('Completada',t=>t.completedAt,'fecha'),...vinc,...resp('assigneeId'),T('Creada',t=>t.createdAt,'fecha')]),
+  hoja('Facturas',S.invoices,[T('ID factura',i=>i.id),T('N° de factura',i=>i.number),T('ID oportunidad',i=>i.oppId),T('Código OP',i=>op(i.oppId).code),co(i=>op(i.oppId).companyId),T('Responsable',i=>op(i.oppId).ownerId?uname(op(i.oppId).ownerId):''),T('Fecha',i=>i.date,'fecha'),T('Neto',i=>i.net,'num'),T('IVA',i=>i.iva,'num'),T('Total',i=>i.total,'num'),T('Estado',i=>i.status),T('Comentario',i=>i.comment)])]}
+async function dlBase(){if(!puedeBase())return toast('La base de datos la descargan solo el gerente y el administrador.');
+ const hojas=baseHojas(),r=await fileSave(`crm-fs-base-${todayIso}.xlsx`,plXlsx(hojas));
+ if(r==='ok'){audit('Exportación','Base de datos completa','',hojas.map(h=>h.nombre+': '+h.filas.length).join(', '));save();toast('Base de datos descargada.')}
+ else if(r==='declined')toast('Descarga cancelada.');else if(r==='busy')toast('Ya hay una descarga esperando tu confirmación.');else toast('La descarga no está disponible en esta vista.')}
 
 /* ============ ENVÍO DE FORMULARIOS ============ */
 const setErr=(f,m)=>{const e=f.querySelector('[data-err]');if(e)e.textContent=m;else toast(esc(m))};

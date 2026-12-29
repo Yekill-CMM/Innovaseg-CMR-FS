@@ -53,6 +53,10 @@ El CRM trabaja solo con su base de datos. El Excel entra una vez por persona, pa
 
 En Oportunidades y en Reportes, «Exportar planilla 2027» descarga un Excel con las hojas Oportunidades (columnas A a AZ, más el código OP y la empresa) y Reuniones. Sale lo que la persona ve con el alcance elegido: Paula exporta sus 3 oportunidades, Rodrigo las 12 del Norte y Marcela las 21.
 
+## Descargar la base de datos
+
+El gerente y el administrador tienen en Reportes el botón «Descargar base de datos»: un Excel con una hoja por tabla (personas, empresas, sitios, contactos, prospectos, oportunidades, cambios de etapa, reuniones, actividades, tareas y facturas), relacionadas por sus ID, para analizarla en Excel, Power BI u otra herramienta. Incluye a toda la gerencia, sin importar el selector, y cada descarga queda en la auditoría. No lleva usuarios de ingreso, claves ni segundos factores. En la demo publicada el visor puede bloquear la descarga.
+
 ## Lo que la demo todavía no muestra
 
 - **Joan por usuario** (fase posterior).

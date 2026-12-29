@@ -83,6 +83,24 @@ function abrir() {
   como('g1', 'eq:Sur');
   ok(B.E(`mine(S.opps).every(o=>${JSON.stringify(alcance('sS'))}.includes(o.ownerId))&&mine(S.opps).length===${V.sS.data.opps.length}`), 'el gerente con «Subgerencia Sur» ve lo mismo que la subgerente Sur');
 
+  console.log('2b. Base de datos completa para la gerencia');
+  const conBoton = Object.keys(V).filter(id => { como(id); B.E(`location.hash='reportes';UI.repTab='opps';render()`); return !!B.w.document.querySelector('[data-action=dlBase]'); }).sort();
+  ok(conBoton.join() === 'ad,g1', 'el botón aparece solo al gerente y al administrador: ' + conBoton.join(', '));
+  B.E(`window.__baja=null;fileSave=async(n,b)=>{window.__baja={n,b};return 'ok'}`);
+  for (const id of ['sN', 'eN1']) { como(id); await B.E('dlBase()'); }
+  ok(B.E('window.__baja===null'), 'forzarla desde otra cuenta no descarga nada');
+  como('g1', 'u:eN1'); await B.E('dlBase()');
+  const bb = Buffer.from(B.E('Array.from(window.__baja.b)')); B.w.__buf = bb.buffer.slice(bb.byteOffset, bb.byteOffset + bb.byteLength);
+  const H = {}; for (const n of ['Personas', 'Empresas', 'Sitios', 'Contactos', 'Prospectos', 'Oportunidades', 'Cambios de etapa', 'Reuniones', 'Actividades', 'Tareas', 'Facturas']) { const t = await B.E(`fxReadXlsx(window.__buf,/^${n}$/).then(t=>JSON.parse(JSON.stringify(t)))`); H[n] = t.slice(1).map(r => Object.fromEntries(t[0].map((h, i) => [h, r[i]]))); H[n].cab = t[0]; }
+  const D = V.g1.data;
+  ok(H.Empresas.length === D.companies.length && H.Contactos.length === D.contacts.length && H.Prospectos.length === D.leads.length && H.Oportunidades.length === D.opps.length && H.Tareas.length === D.tasks.length && H.Facturas.length === D.invoices.length && H.Actividades.length === D.activities.length, 'trae todos los registros de cada tabla, aunque el selector esté en una sola persona');
+  const idE = new Set(H.Empresas.map(e => e['ID empresa'])), idO = new Set(H.Oportunidades.map(o => o['ID oportunidad'])), idP = new Set(H.Personas.map(p => p['ID persona']));
+  ok(H.Oportunidades.every(o => idE.has(o['ID empresa']) && idP.has(o['ID responsable'])) && H.Facturas.every(i => idO.has(i['ID oportunidad'])) && H.Contactos.every(k => idE.has(k['ID empresa'])), 'las hojas se relacionan por sus ID');
+  ok(H.Oportunidades.every(o => Math.abs(o.Valor - B.E(`tcv(byId(S.opps,'${o['ID oportunidad']}'))`)) < 1) && H.Oportunidades.cab.includes('Aporte facturación 2027') && H.Oportunidades.cab.includes('Comisión proyectada'), 'las oportunidades llevan los campos y cálculos de la planilla');
+  ok(Object.values(H).every(h => new Set(h.cab).size === h.cab.length), 'ninguna hoja repite un encabezado');
+  ok(!/clave|totp|secreto|contraseñ|sesi[oó]n|usuario/i.test(Object.values(H).map(h => h.cab.join('|')).join('|')) && !H.Personas.some(p => /pcifuentes/.test(JSON.stringify(p))), 'no trae claves, segundos factores, sesiones ni usuarios de ingreso');
+  ok(B.E(`S.audit.some(a=>a.field==='Base de datos completa'&&a.userId==='g1')`), 'queda en la auditoría quién la descargó');
+
   console.log('3. Metas por persona, subgerencia y gerencia');
   const META = { sN: 70000000, eN1: 35000000, eN2: 32000000, eN3: 30000000, eN4: 25000000, sS: 65000000, eS1: 33000000, eS2: 30000000, eS3: 28000000, eS4: 22000000 };
   const suma = ids => ids.reduce((t, id) => t + (META[id] || 0), 0);
