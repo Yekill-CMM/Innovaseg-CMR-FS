@@ -41,7 +41,7 @@ jobs:
         run: |
           php -v | head -1
           php -m | grep -qi pdo_sqlite
-          cd pruebas && npm ci --no-audit --no-fund && npm test
+          cd pruebas && npm install --no-audit --no-fund && npm test
       - name: Armar los archivos
         if: steps.sec.outputs.listo == 'si'
         run: |
