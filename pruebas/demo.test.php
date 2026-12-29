@@ -3,7 +3,7 @@
 // servidor PHP real cargado con la demo, lo que recibe y lo que puede cambiar cada una de las 12 cuentas.
 // Uso: php demo.test.php ../app
 $APP = realpath($argv[1]); $RAIZ = dirname($APP);
-require "$APP/cuentas.php"; require "$APP/permisos.php";
+require "$APP/cuentas.php"; require_once "$APP/permisos.php";
 require "$RAIZ/herramientas/demo-datos.php"; require __DIR__ . '/sesion-prueba.php';
 date_default_timezone_set('America/Santiago');
 $fallas = 0;
@@ -25,8 +25,7 @@ $ok($duenos === $cc, 'los 2 subgerentes y los 8 ejecutivos tienen oportunidades 
 $cods = array_map(function ($o) { return $o->code; }, $d->opps);
 $ok(count($cods) === count(array_unique($cods)) && !array_filter($cods, function ($c) { return !preg_match('/^OP-\d{6}-\d{2}$/', $c); }), 'cada oportunidad tiene su código OP-AAMMDD-NN, sin repetir');
 $ok(!array_filter($d->opps, function ($o) use ($HOY) { return substr($o->code, 3, 6) !== date('ymd', strtotime($o->createdAt)); }), 'el código sale de la fecha de creación');
-$tipos = ['Seg. Física', 'Seg. Electrónica', 'Seg. Integral', 'One Shot'];
-$ok(!array_filter($d->opps, function ($o) use ($tipos) { return !in_array($o->tipo, $tipos, true) || empty($o->crm) || isset($o->fx); }), 'toda oportunidad tiene tipo de negocio y es del CRM (marca crm, sin vínculo al Excel)');
+$ok(!array_filter($d->opps, function ($o) { return !isset($o->x) || permXInvalida($o->x) !== '' || $o->x->etapa === '' || empty($o->crm) || isset($o->fx) || isset($o->tipo) || permOppIncompleta(null, $o) !== ''; }), 'toda oportunidad tiene los campos de la planilla 2027, válidos y con los datos que exige su etapa');
 $emp = []; foreach ($d->companies as $c) $emp[$c->id] = array_map(function ($s) { return $s->id; }, $c->sites);
 $ctos = []; foreach ($d->contacts as $k) $ctos[$k->id] = $k->companyId;
 $rotas = [];
@@ -142,8 +141,8 @@ $ok((bool) $por($x->opps, 'doN') && !$av, 'y una oportunidad a su nombre');
 $ok($por($x->companies, 'dc01')->notes === 'Visita en diciembre' && !$av, 'edita la empresa que ella creó (Pampa Clara)');
 [$x, $av] = $guardar('eN1', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'dc01'; })); });
 $ok((bool) $por($x->companies, 'dc01') && $av, 'pero no la elimina');
-[$x, $av] = $guardar('sN', function ($v) use ($por) { $por($v->opps, 'do05')->prob = 70; $por($v->companies, 'dc08')->notes = 'nota'; });
-$ok($por($x->opps, 'do05')->prob === 70 && $por($x->companies, 'dc08')->notes === 'nota' && !$av, 'el subgerente Norte cambia la oportunidad de Paula y edita empresas');
+[$x, $av] = $guardar('sN', function ($v) use ($por) { $por($v->opps, 'do05')->x->competidor = 'Otro'; $por($v->companies, 'dc08')->notes = 'nota'; });
+$ok($por($x->opps, 'do05')->x->competidor === 'Otro' && $por($x->companies, 'dc08')->notes === 'nota' && !$av, 'el subgerente Norte cambia la oportunidad de Paula y edita empresas');
 [$x, $av] = $guardar('sN', function ($v) { $v->opps[] = (object) ['id' => 'doX', 'name' => 'Para el Sur', 'companyId' => 'dc08', 'ownerId' => 'eS1', 'tipo' => 'Seg. Física', 'stage' => 'identificada', 'status' => 'abierta']; });
 $ok(!$por($x->opps, 'doX') && $av, 'pero no asigna oportunidades a alguien del Sur');
 [$x, $av] = $guardar('g1', function ($v) use ($por) { $por($v->opps, 'do16')->ownerId = 'eS3'; });

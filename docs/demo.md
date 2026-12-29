@@ -37,19 +37,25 @@ En Reportes → Oportunidades, la tabla «Metas por persona y equipo» muestra l
 
 Para mostrarlo: entra como Marcela Ibarra, abre Reportes, cambia el selector a «Subgerencia Sur» y después a «Paula Cifuentes». Luego entra como Rodrigo Valdés: el selector solo ofrece el Norte.
 
-## Montos por tipo de negocio
+## Campos de la planilla de Oportunidades 2027
 
-Al crear o editar una oportunidad, los montos dependen del tipo de negocio, igual que en el funnel de Gerencia:
+La base de datos guarda cada oportunidad con los mismos campos del Excel de Oportunidades 2027: vertical, KAM, tipo de venta, origen, fechas, los montos por servicio (SSFF, SSII y SSEE), márgenes, lo adjudicado, CHAB, pricing y observaciones. Las columnas calculadas (meses de facturación, aporte 2027, potencial ponderado, comisión proyectada, «Faltan datos» y las demás) las calcula el CRM con las fórmulas de la planilla y no se escriben.
 
-- **Seguridad Física:** solo el mensual.
-- **Seguridad Electrónica:** cargo de habilitación más mensualidades, o One Shot con un solo monto.
-- **Seguridad Integral:** el mensual físico y la parte electrónica (habilitación más mensual) por separado.
+Las abiertas valen su **Aporte facturación 2027**; las de Booking, el **valor del contrato**. Las etapas son siete, con probabilidad fija: Pipeline 10 %, Upside 30 %, Forecast 70 %, Adjudicado 90 %, Booking 100 %, No adjudicado y Desierto 0 %.
 
-Se indica además el mes de la primera facturación. El booking («Proyección») es la habilitación más los mensuales desde ese mes, incluido, hasta diciembre; en One Shot, el monto del proyecto. El plazo del contrato queda como dato informativo. El booking cuenta en el año en que se cierra la oportunidad; para la meta cuenta lo facturado en el año. El formulario muestra el cálculo mientras se escribe.
+Para mostrarlo: entra como Rodrigo Valdés y arrastra «CCTV y perimetral Parque FV Pampa Clara» de Pipeline a Upside. Pide la fecha de la propuesta y el código de Presale u Oferta (o deja una tarea para pedirlo). Un código que ya usa otra oportunidad no se acepta. Con Verónica Lagos se ve una tarjeta ámbar, «Falta 1 dato».
 
-## Exportar el funnel en el formato de Gerencia
+## Carga inicial desde Excel
 
-En Oportunidades (y en Reportes) el botón «Exportar funnel (formato Gerencia)» descarga un Excel con las 26 columnas de la lista «Funnel de Ventas», en el orden de la exportación de SharePoint: Estado, Título (`OP-AAMMDD-NN-CLIENTE (NOMBRE)`), Fecha de Contacto, Tipo de negocio, Monto Seg. Física, Monto Seg. Electrónica, Cargo Habilitación, Probabilidad, Generador (columna K), Primera Facturación, Año, Proyección y el resto. Los montos van en CLP. Sale lo que la persona ve con el alcance elegido: Paula exporta sus 3 oportunidades, Rodrigo las 12 del Norte y Marcela las 21. Las postergadas y las que siguen en prospección no van, porque el funnel no tiene esos estados.
+El CRM trabaja solo con su base de datos. El Excel entra una vez por persona, para el arranque: el administrador lo sube en Configuración → Carga inicial, revisa la vista previa y confirma. Crea las oportunidades (con código OP y el ID del Excel guardado), sus empresas y sus reuniones a nombre de esa persona. El servidor rechaza una segunda carga y la de alguien que no sea administrador.
+
+## Exportar la planilla 2027
+
+En Oportunidades y en Reportes, «Exportar planilla 2027» descarga un Excel con las hojas Oportunidades (columnas A a AZ, más el código OP y la empresa) y Reuniones. Sale lo que la persona ve con el alcance elegido: Paula exporta sus 3 oportunidades, Rodrigo las 12 del Norte y Marcela las 21.
+
+## Descargar la base de datos
+
+El gerente y el administrador tienen en Reportes el botón «Descargar base de datos»: un Excel con una hoja por tabla (personas, empresas, sitios, contactos, prospectos, oportunidades, cambios de etapa, reuniones, actividades, tareas y facturas), relacionadas por sus ID, para analizarla en Excel, Power BI u otra herramienta. Incluye a toda la gerencia, sin importar el selector, y cada descarga queda en la auditoría. No lleva usuarios de ingreso, claves ni segundos factores. En la demo publicada el visor puede bloquear la descarga.
 
 ## Lo que la demo todavía no muestra
 
