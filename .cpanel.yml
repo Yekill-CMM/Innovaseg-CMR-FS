@@ -1,0 +1,8 @@
+---
+# CRM FS - despliegue desde «Git Version Control» de cPanel.
+# Copia el programa a la carpeta del subdominio y a crm-fs-privado, en la carpeta de inicio.
+# Nunca toca crm-fs-privado/app/datos (cuentas, base, respaldos) ni un config.php existente.
+# Ajusta --publico si la raíz del subdominio es otra (cPanel > Dominios).
+deployment:
+  tasks:
+    - export PHPBIN=$(command -v /usr/local/bin/php || command -v php); $PHPBIN herramientas/empaquetar-cpanel.php --instalar-en=$HOME --publico=public_html/crm.innovaseg.cl

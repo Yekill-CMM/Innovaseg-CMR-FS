@@ -29,3 +29,6 @@ __pycache__/
 !package.json
 !pruebas/package.json
 !config/config-crm.default.json
+
+# Paquetes armados para cPanel
+dist/
