@@ -224,5 +224,31 @@ if (is_file("$REPO/app/cuentas.php")) {
     proc_terminate($srv);
 }
 
+/* ---------- 6. Despliegue directo (--instalar-en, lo usa .cpanel.yml) ---------- */
+$HD = "$T/home-deploy"; mkdir("$HD/public_html", 0755, true);
+$D = "$B --instalar-en=" . escapeshellarg($HD) . " --publico=public_html/crm.innovaseg.cl";
+[$rc, $out] = correr($D);
+chk($rc === 0, "primer despliegue: $out");
+chk(is_file("$HD/public_html/crm.innovaseg.cl/index.html") && is_file("$HD/public_html/crm.innovaseg.cl/api.php") && is_file("$HD/crm-fs-privado/app/api.php"), 'deja la carpeta pública y la privada');
+chk(is_file("$HD/crm-fs-privado/app/config.php"), 'crea config.php si falta');
+chk(!is_file("$HD/LEEME-INSTALACION.txt") && !glob("$HD/*.zip"), 'no deja la guía ni un zip');
+if ($conCuentas) chk(is_file("$HD/crm-fs-privado/app/datos/crm.json.php"), 'sin datos previos, deja la base vacía');
+chk(strpos(file_get_contents("$HD/public_html/crm.innovaseg.cl/index.html"), 'function seed(){return crmVacio()}') !== false, 'el index.html desplegado no trae datos de ejemplo');
+// El servidor ya tiene datos, cuentas y su propia config: redesplegar no los toca
+file_put_contents("$HD/crm-fs-privado/app/config.php", "<?php // config del servidor\n");
+file_put_contents("$HD/crm-fs-privado/app/datos/crm.json.php", 'DATOS-DEL-SERVIDOR');
+file_put_contents("$HD/crm-fs-privado/app/datos/cuentas.db", 'CUENTAS-DEL-SERVIDOR');
+file_put_contents("$HD/crm-fs-privado/app/api.php", 'versión vieja');
+[$rc, $out] = correr($D);
+chk($rc === 0, "segundo despliegue: $out");
+chk(file_get_contents("$HD/crm-fs-privado/app/config.php") === "<?php // config del servidor\n", 'no pisa el config.php del servidor');
+chk(file_get_contents("$HD/crm-fs-privado/app/datos/crm.json.php") === 'DATOS-DEL-SERVIDOR' && file_get_contents("$HD/crm-fs-privado/app/datos/cuentas.db") === 'CUENTAS-DEL-SERVIDOR', 'no toca la base ni las cuentas');
+chk(file_get_contents("$HD/crm-fs-privado/app/api.php") === file_get_contents("$REPO/app/api.php"), 'sí actualiza el código');
+chk(!glob("$HD/crm-fs-privado/app/*.nuevo-*"), 'no deja archivos temporales');
+[$rc] = correr("$B --instalar-en=relativa");
+chk($rc !== 0, '--instalar-en exige una ruta completa');
+$yml = @file_get_contents("$REPO/.cpanel.yml");
+chk($yml && strpos($yml, '--instalar-en=$HOME') !== false && strpos($yml, 'deployment:') !== false, '.cpanel.yml despliega con --instalar-en=$HOME');
+
 echo "empaquetado: $ok correctas, $fallas fallas\n";
 exit($fallas ? 1 : 0);

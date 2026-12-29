@@ -84,6 +84,7 @@ php herramientas/empaquetar-cpanel.php                  # instalación nueva →
 php herramientas/empaquetar-cpanel.php --actualizacion  # sin config.php ni datos
 php herramientas/empaquetar-cpanel.php --ref=<rama>     # desde otra rama, sin cambiarse
 php herramientas/empaquetar-cpanel.php --publico=public_html/crm   # otra carpeta pública
+php herramientas/empaquetar-cpanel.php --instalar-en=$HOME        # copia directo, sin zip (lo usa .cpanel.yml)
 ```
 
 Se instala en el subdominio `crm.innovaseg.cl`. El zip separa lo público
@@ -96,3 +97,7 @@ datos de prueba: la base parte vacía, el `index.html` empaquetado no muestra la
 ejemplo (su `seed()` devuelve una base vacía) y, mientras no exista ninguna cuenta, el primer
 ingreso crea al administrador con el usuario y la clave que se escriban (el puente lo hace y
 luego cierra esa puerta).
+
+Para actualizar el servidor, lo recomendado es «Git Version Control» de cPanel: trae `main`
+y `.cpanel.yml` despliega con `--instalar-en`, sin tocar `datos/` ni un `config.php` existente
+(pasos en `docs/subir-a-cpanel.md`, punto 9).

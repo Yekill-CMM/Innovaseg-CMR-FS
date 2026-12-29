@@ -149,12 +149,50 @@ respaldos de cPanel (Respaldo / JetBackup).
 
 9. ACTUALIZAR A UNA VERSIÓN NUEVA
 ---------------------------------
-1. Arma el paquete de actualización:
-       php herramientas/empaquetar-cpanel.php --actualizacion
-   No trae config.php ni nada de datos/, así que no pisa tu configuración
-   ni tu información.
-2. Antes de subirlo, baja una copia de crm-fs-privado/app/datos.
-3. Súbelo a /home/<usuario> y extrae encima («sobrescribir»).
+Recomendado: desde GitHub, con «Git Version Control» de cPanel. Se configura
+una vez y después cada actualización son dos clics. Nunca toca
+crm-fs-privado/app/datos (cuentas, base, respaldos) ni tu config.php.
+
+Configurarlo (una sola vez):
+1. Acceso al repositorio privado. Elige una:
+   a) Clave SSH (más ordenada, pide la Terminal una vez):
+        ssh-keygen -t ed25519 -f ~/.ssh/crm-fs -N ""
+        cat ~/.ssh/crm-fs.pub
+      En GitHub: repositorio > Settings > Deploy keys > Add deploy key, pega
+      esa línea y deja SIN marcar «Allow write access». Luego en la Terminal:
+        printf 'Host github.com\n  IdentityFile ~/.ssh/crm-fs\n' >> ~/.ssh/config
+        ssh -T git@github.com        (responde «yes» la primera vez)
+      URL para clonar: git@github.com:Yekill-CMM/Innovaseg-CMR-FS.git
+   b) Token (sin Terminal): en GitHub > Settings > Developer settings >
+      Fine-grained tokens, crea uno solo para este repositorio, con permiso
+      «Contents: Read-only». URL para clonar:
+        https://<token>@github.com/Yekill-CMM/Innovaseg-CMR-FS.git
+      El token queda guardado en el servidor; si vence, se cambia en el mismo
+      Git Version Control.
+2. cPanel > Git Version Control > Create:
+     Clone URL: la del paso 1
+     Repository Path: /home/<usuario>/repositorios/innovaseg-cmr-fs
+       (fuera de public_html)
+     Repository Name: CRM FS
+3. Manage > Basic Information: rama «main».
+
+Cada actualización:
+1. Baja una copia de crm-fs-privado/app/datos (por si acaso).
+2. Git Version Control > Manage > Pull or Deploy > «Update from Remote».
+3. «Deploy HEAD Commit». El archivo .cpanel.yml del repositorio copia el
+   programa a public_html/crm.innovaseg.cl y a crm-fs-privado.
+4. Recarga https://crm.innovaseg.cl.
+Si el despliegue dice que hay cambios sin confirmar, alguien editó archivos
+dentro de la carpeta del repositorio en el servidor: no se editan ahí.
+
+La primera vez, en un servidor vacío, el despliegue también deja la base
+vacía y config.php; sigue con el punto 5 (primer acceso).
+
+Sin Git: arma el paquete de actualización y súbelo a mano.
+    php herramientas/empaquetar-cpanel.php --actualizacion
+No trae config.php ni nada de datos/. Súbelo a /home/<usuario>, extrae encima
+(«sobrescribir») y mueve el contenido de crm.innovaseg.cl a la raíz del
+subdominio si es otra.
 
 
 SI ALGO FALLA

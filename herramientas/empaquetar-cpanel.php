@@ -7,6 +7,11 @@
      php herramientas/empaquetar-cpanel.php --actualizacion     sin config.php ni datos (para actualizar)
      php herramientas/empaquetar-cpanel.php --ref=<rama|commit> desde una rama o commit de git, sin cambiarse de rama
      php herramientas/empaquetar-cpanel.php --salida=<carpeta>  dónde dejar el zip (por defecto dist/)
+     php herramientas/empaquetar-cpanel.php --instalar-en=<carpeta de inicio>
+                                                                en vez de un zip, copia los archivos directo al
+                                                                servidor (lo usa .cpanel.yml al desplegar desde git).
+                                                                Nunca toca datos/ (cuentas, base, respaldos) ni un
+                                                                config.php existente; los crea solo si faltan.
      php herramientas/empaquetar-cpanel.php --publico=<carpeta> carpeta pública dentro del zip (por defecto
                                                                 crm.innovaseg.cl, la raíz del subdominio;
                                                                 para una subcarpeta: --publico=public_html/crm)
@@ -24,11 +29,12 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 date_default_timezone_set('America/Santiago');
 
 $RAIZ = dirname(__DIR__);
-$publico = 'crm.innovaseg.cl';
+$publico = 'crm.innovaseg.cl'; $instalarEn = null;
 $ref = null; $salida = $RAIZ . '/dist'; $actualizacion = false;
 foreach (array_slice($argv, 1) as $a) {
     if (strpos($a, '--ref=') === 0) $ref = substr($a, 6);
     elseif (strpos($a, '--salida=') === 0) $salida = substr($a, 9);
+    elseif (strpos($a, '--instalar-en=') === 0) $instalarEn = rtrim(substr($a, 14), '/');
     elseif (strpos($a, '--publico=') === 0) $publico = trim(substr($a, 10), '/');
     elseif ($a === '--actualizacion') $actualizacion = true;
     else { fwrite(STDERR, "Opción desconocida: $a\nUso: php herramientas/empaquetar-cpanel.php [--actualizacion] [--ref=<rama|commit>] [--salida=<carpeta>] [--publico=<carpeta>]\n"); exit(1); }
@@ -154,6 +160,29 @@ $idx = $contenidos[$PUB . 'index.html'];
 if (substr_count($idx, 'function seed(){') !== 1) { fwrite(STDERR, "index.html: no se encontró exactamente un «function seed(){»; no se puede quitar la cartera de ejemplo.\n"); exit(1); }
 $vacio = "function crmVacio(){return{v:5,mode:'demo',lastBackup:'',plans:[],users:[{id:'u1',name:'Administrador',role:'admin',roleLabel:'Administrador'}],currentUser:'u1',companies:[],contacts:[],leads:[],opps:[],activities:[],tasks:[],offers:[],invoices:[],recepciones:[],config:configDefault(),audit:[],seq:{opp:0,offer:0,lead:0}}}\n";
 $contenidos[$PUB . 'index.html'] = str_replace('function seed(){', $vacio . "function seed(){return crmVacio()}\nfunction seedEjemplos(){", $idx);
+
+/* ---------- Despliegue directo (--instalar-en) ---------- */
+if ($instalarEn !== null) {
+    if ($actualizacion) { fwrite(STDERR, "--instalar-en ya es una actualización segura; no lleva --actualizacion.\n"); exit(1); }
+    if ($instalarEn === '' || $instalarEn[0] !== '/' || !is_dir($instalarEn)) { fwrite(STDERR, "--instalar-en necesita la ruta completa de una carpeta que exista (p. ej. /home/usuario).\n"); exit(1); }
+    $datosDest = "$instalarEn/{$PRIV}app/datos";
+    $hayDatos = is_file("$datosDest/crm.json.php") || is_file("$datosDest/crm.db");
+    $escritos = 0; $omitidos = [];
+    foreach ($contenidos as $dest => $c) {
+        if ($dest === 'LEEME-INSTALACION.txt') continue;
+        $ruta = "$instalarEn/$dest";
+        if ($dest === $PRIV . 'app/config.php' && is_file($ruta)) { $omitidos[] = $dest; continue; }               // la del servidor manda
+        if (strpos($dest, $PRIV . 'app/datos/') === 0 && $dest !== $PRIV . 'app/datos/.htaccess' && ($hayDatos || is_file($ruta))) { $omitidos[] = $dest; continue; }   // nunca pisar datos
+        if (!is_dir(dirname($ruta)) && !@mkdir(dirname($ruta), strpos($dest, '/datos') !== false ? 0750 : 0755, true)) { fwrite(STDERR, "No se pudo crear " . dirname($ruta) . "\n"); exit(1); }
+        if (is_file($ruta) && file_get_contents($ruta) === $c) continue;
+        $tmp = $ruta . '.nuevo-' . bin2hex(random_bytes(3));
+        if (file_put_contents($tmp, $c) === false || !@chmod($tmp, 0644) || !rename($tmp, $ruta)) { @unlink($tmp); fwrite(STDERR, "No se pudo escribir $ruta\n"); exit(1); }
+        $escritos++;
+    }
+    echo "Desplegado en $instalarEn: $escritos archivos actualizados (versión $version).\n";
+    foreach ($omitidos as $o) echo "  sin tocar: $o\n";
+    exit(0);
+}
 
 /* ---------- Zip ---------- */
 if (!is_dir($salida) && !@mkdir($salida, 0755, true)) { fwrite(STDERR, "No se pudo crear la carpeta $salida\n"); exit(1); }
