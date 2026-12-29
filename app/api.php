@@ -91,6 +91,38 @@ function leerAjustes($archivo, $cabecera) {
 
 // Resumen para el agente: lo mínimo para revisar el día sin leer todo el CRM
 // Correo del contacto para el resumen del agente (Joan lo usa para armar invitaciones de Outlook)
+// Planilla de Oportunidades 2027: columnas calculadas que Joan necesita, con las mismas fórmulas de la planilla
+// y de calc27 en index.html (probabilidad, facturación mensual, valor anual, meses 2027, aporte 2027, ponderado,
+// aporte adjudicado y «Faltan datos»). pruebas/modelo2027.test.js compara las dos.
+function x27Calc($x) {
+    $x = (array) $x; $n = function ($k) use ($x) { return isset($x[$k]) && $x[$k] !== '' && is_numeric($x[$k]) ? (float) $x[$k] : 0.0; };
+    $esFecha = function ($k) use ($x) { return isset($x[$k]) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $x[$k]); };
+    $v = function ($k) use ($x) { return isset($x[$k]) ? (string) $x[$k] : ''; };
+    $probs = ['Pipeline' => 0.1, 'Upside' => 0.3, 'Forecast' => 0.7, 'Adjudicado' => 0.9, 'Booking' => 1, 'No adjudicado' => 0, 'Desierto' => 0];
+    $et = $v('etapa'); $prob = $et === '' ? '' : (isset($probs[$et]) ? $probs[$et] : 0);
+    $W = 0.0; foreach (['sf', 'siGuardias', 'siProyecto', 'siMonitoreo', 'siMant', 'seProyecto', 'seMonitoreo', 'seMant'] as $k) $W += $n($k);
+    $X = $W * 12 + $n('seOneShot');
+    $impl = $esFecha('mesImpl'); $anio = $impl ? (int) substr($v('mesImpl'), 0, 4) : 0; $mes = $impl ? (int) substr($v('mesImpl'), 5, 2) : 0;
+    $impl27 = $impl && $anio === 2027 ? 1 : 0;
+    $Y = !$impl ? 0 : ($anio < 2027 ? 12 : ($anio > 2027 ? 0 : 13 - $mes));
+    $Z = $W * $Y + $n('seOneShot') * $impl27;
+    $AH = $n('adjMensual') * $Y + $n('adjOneShot') * $impl27;
+    $faltan = [];
+    if ($v('nombre') !== '') {
+        $abiertaOk = in_array($et, ['Pipeline', 'Upside', 'Forecast', 'Adjudicado', 'Booking'], true); $cot = in_array($et, ['Upside', 'Forecast', 'Adjudicado', 'Booking'], true); $adj = in_array($et, ['Adjudicado', 'Booking'], true);
+        if ($et === '') $faltan[] = 'Etapa';
+        if ($abiertaOk && !$impl) $faltan[] = 'Mes implementación';
+        if ($cot && !$esFecha('mesCierre')) $faltan[] = 'Mes cierre';
+        if ($impl && $esFecha('mesCierre') && substr($v('mesImpl'), 0, 10) < substr($v('mesCierre'), 0, 7) . '-01') $faltan[] = 'Implementación antes del cierre';
+        if ($adj && $n('adjMensual') + $n('adjOneShot') == 0) $faltan[] = 'Monto adj.';
+        if ($adj && !(isset($x['mgeAdj']) && $x['mgeAdj'] !== '' && is_numeric($x['mgeAdj']))) $faltan[] = 'MgE adj.';
+        if ($adj && $v('origen') === '') $faltan[] = 'Origen';
+        if (($et === 'No adjudicado' || $et === 'Desierto') && $v('motivoPerdida') === '') $faltan[] = 'Motivo pérdida';
+        if ($cot && $v('linkPricing') === '') $faltan[] = 'Link pricing';
+        if ($cot && !$esFecha('fechaPropuesta')) $faltan[] = 'Fecha propuesta';
+    }
+    return ['prob' => $prob, 'W' => $W, 'X' => $X, 'Y' => $Y, 'Z' => $Z, 'AC' => $prob === '' ? 0 : $Z * $prob, 'AH' => $AH, 'AW' => implode(' ', $faltan)];
+}
 function mailDe($k) { return !empty($k->email) ? ' <' . $k->email . '>' : ''; }
 
 function resumenAgente($actual, $ajustes) {
@@ -102,7 +134,7 @@ function resumenAgente($actual, $ajustes) {
     if ($ajustes) $cfg = array_replace_recursive($cfg ?: [], json_decode(json_encode($ajustes), true));
     // Política comercial: la oportunidad es una oferta con código CM. 'ingenieria' (En Desarrollo) ya no se usa y se informa como Pipeline.
     $etapas = ['identificada' => 'Identificada', 'calificada' => 'Calificada', 'levantamiento' => 'Levantamiento', 'ingenieria' => 'Pipeline (oferta en desarrollo)',
-               'oferta' => 'Pipeline (oferta en desarrollo)', 'seguimiento' => 'Upside (oferta entregada)', 'negociacion' => 'Forecast (adjudicada verbalmente)', 'adjudicada' => 'Booking (cerrada con contrato)'];
+               'oferta' => 'Pipeline (identificada, sin cotizar)', 'seguimiento' => 'Upside (cotizada, con posibilidad real)', 'negociacion' => 'Forecast (comprometida para el período)', 'adjudicado' => 'Adjudicado (falta formalizar)', 'adjudicada' => 'Booking (cerrada con contrato)'];
     $empresas = []; foreach ((array) $d->companies as $c) $empresas[$c->id] = $c->tradeName ?: $c->legalName;
     $contactos = []; foreach ((array) $d->contacts as $k) $contactos[$k->id] = $k;
     $opps = []; foreach ((array) $d->opps as $o) $opps[$o->id] = $o;
@@ -118,9 +150,21 @@ function resumenAgente($actual, $ajustes) {
     $sinAct0 = isset($cfg['oppNoAct']) ? $cfg['oppNoAct'] : ['warn' => 10, 'risk' => 20];
     $estancada0 = isset($cfg['stalledDays']) ? $cfg['stalledDays'] : 30;
     $sinAct = $sinAct0;
-    // Valor de la oportunidad: «Proyección» del Excel; si no, el booking (habilitación + mensual × meses desde la primera facturación hasta diciembre; One Shot: el monto) y, en las antiguas, único + mensual × plazo
-    $valor = function ($o) { return !empty($o->fx->proj) && (float) $o->fx->proj > 0 ? (float) $o->fx->proj : (!empty($o->primeraFact) ? (($o->tipo ?? '') === 'One Shot' ? (float) $o->oneTime : (float) $o->oneTime + (float) $o->monthly * max(0, 13 - (int) substr($o->primeraFact, 5, 2))) : (float) $o->oneTime + (float) $o->monthly * (float) $o->term); };
-    // En una oportunidad solo se mira el estatus (Excel) y se gestionan tareas: su próxima acción es su próxima tarea pendiente
+    // Valor de la oportunidad: las abiertas, su «Aporte facturación 2027»; las antiguas que aún no pasan a la planilla, único + mensual × plazo
+    $valor = function ($o) { if (!empty($o->x)) return x27Calc($o->x)['Z']; return (float) ($o->oneTime ?? 0) + (float) ($o->monthly ?? 0) * (float) ($o->term ?? 0); };
+    // Campos de la planilla 2027 que sirven al agente, con lo calculado
+    $x27 = function ($o) {
+        if (empty($o->x)) return null; $x = $o->x; $c = x27Calc($x); $g = function ($k) use ($x) { return isset($x->$k) ? $x->$k : ''; };
+        return ['id_excel' => $g('code') !== '' ? $g('code') : null, 'etapa' => $g('etapa'), 'vertical' => $g('vertical'), 'kam' => $g('kam'), 'tipo_venta' => $g('tipoVenta'), 'origen' => $g('origen'),
+            'mes_cierre' => substr((string) $g('mesCierre'), 0, 7), 'mes_implementacion' => substr((string) $g('mesImpl'), 0, 7), 'fecha_propuesta' => $g('fechaPropuesta'),
+            'mensual_recurrente' => $c['W'], 'one_shot' => (float) ($g('seOneShot') ?: 0), 'valor_anual' => $c['X'], 'meses_2027' => $c['Y'], 'aporte_2027' => $c['Z'], 'ponderado' => $c['AC'],
+            'adjudicado_mensual' => (float) ($g('adjMensual') ?: 0), 'adjudicado_one_shot' => (float) ($g('adjOneShot') ?: 0), 'aporte_adjudicado_2027' => $c['AH'], 'faltan_datos' => $c['AW']];
+    };
+    // Tipo de negocio según las líneas con monto (igual que tipoDeX en index.html): define los plazos
+    $tipoX = function ($x) { $h = function ($ks) use ($x) { foreach ($ks as $k) if (isset($x->$k) && is_numeric($x->$k) && $x->$k > 0) return true; return false; };
+        $f = $h(['sf']); $e = $h(['seProyecto', 'seMonitoreo', 'seMant']); $os = $h(['seOneShot']);
+        return $h(['siGuardias', 'siProyecto', 'siMonitoreo', 'siMant']) || ($f && ($e || $os)) ? 'Seg. Integral' : ($f ? 'Seg. Física' : ($e ? 'Seg. Electrónica' : ($os ? 'One Shot' : ''))); };
+    // Sobre una oportunidad el agente solo gestiona tareas: su próxima acción es su próxima tarea pendiente
     $tareasOpp = [];
     foreach ((array) (isset($d->tasks) ? $d->tasks : []) as $t) if ($t->entityType === 'opp' && in_array($t->status, ['Pendiente', 'En curso'], true)) $tareasOpp[$t->entityId][] = $t;
     foreach ($tareasOpp as &$lt) usort($lt, function ($x, $y) { return strcmp($x->due, $y->due); }); unset($lt);
@@ -133,9 +177,11 @@ function resumenAgente($actual, $ajustes) {
         if (!empty($o->fx->ult) && $o->fx->ult <= $hoy && (!$ultima || $o->fx->ult > $ultima)) $ultima = $o->fx->ult;
         foreach ((array) (isset($d->tasks) ? $d->tasks : []) as $t) if ($t->entityType === 'opp' && $t->entityId === $o->id && $t->status === 'Completada' && !empty($t->completedAt) && $t->completedAt <= $hoy && (!$ultima || $t->completedAt > $ultima)) $ultima = $t->completedAt;
         if (!$ultima && !empty($o->fx->pres)) $ultima = $o->fx->pres;
-        $sa = $dias($ultima ?: $o->createdAt); $de = $dias($o->stageEnteredAt);
+        // Lo que entró en la carga inicial cuenta desde ese día
+        $ini = !empty($o->carga) ? $o->carga : null;
+        $sa = $dias($ini && $ini > (string) $ultima ? $ini : ($ultima ?: $o->createdAt)); $de = $dias($o->stageEnteredAt);
         // Plazos por tipo de negocio (Configuración > Plazos por tipo); lo no definido toma los generales
-        $tipo = !empty($o->tipo) ? $o->tipo : (!empty($o->fx->tipo) ? $o->fx->tipo : '');   // en el CRM FS lo elige quien crea la oportunidad
+        $tipo = !empty($o->x) ? $tipoX($o->x) : (!empty($o->tipo) ? $o->tipo : (!empty($o->fx->tipo) ? $o->fx->tipo : ''));   // sale de los servicios con monto
         $pl = ($tipo !== '' && isset($cfg['plazos'][$tipo]) && is_array($cfg['plazos'][$tipo])) ? $cfg['plazos'][$tipo] : [];
         $sinAct = ['warn' => !empty($pl['warn']) ? $pl['warn'] : $sinAct0['warn'], 'risk' => !empty($pl['risk']) ? $pl['risk'] : $sinAct0['risk']];
         $estancada = !empty($pl['stalled']) ? $pl['stalled'] : $estancada0;
@@ -146,13 +192,14 @@ function resumenAgente($actual, $ajustes) {
         $pt = isset($tareasOpp[$o->id]) ? $tareasOpp[$o->id][0] : null;
         if (!$pt) $alertas[] = 'sin tarea pendiente';
         elseif ($pt->due < $hoy) $alertas[] = 'tarea vencida';
+        if (!empty($o->x)) { $fd = x27Calc($o->x)['AW']; if ($fd !== '') $alertas[] = 'faltan datos: ' . $fd; }
         if (!empty($o->fx->ausente)) $alertas[] = 'no vino en el funnel desde ' . $o->fx->ausente . ' (confirmar con Gerencia si sigue vigente)';
         $abiertas[] = [
-            'codigo' => $o->code, 'en_excel' => !empty($o->fx), 'en_funnel' => !empty($o->fx) || !empty($o->crm), 'nombre' => $o->name, 'titulo_funnel' => isset($o->fx->title) ? $o->fx->title : null, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
-            'etapa' => isset($etapas[$o->stage]) ? $etapas[$o->stage] : $o->stage, 'probabilidad' => $o->prob, 'moneda' => $o->currency,
-            'tipo_negocio' => $tipo !== '' ? $tipo : null, 'valor_unico' => $o->oneTime, 'mensual' => $o->monthly, 'plazo_meses' => $o->term,
+            'codigo' => $o->code, 'excel_2027' => $x27($o), 'en_excel' => !empty($o->fx), 'en_funnel' => !empty($o->fx) || !empty($o->crm), 'nombre' => $o->name, 'titulo_funnel' => isset($o->fx->title) ? $o->fx->title : null, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
+            'etapa' => isset($etapas[$o->stage]) ? $etapas[$o->stage] : $o->stage, 'probabilidad' => $o->prob, 'moneda' => !empty($o->currency) ? $o->currency : 'CLP',
+            'tipo_negocio' => $tipo !== '' ? $tipo : null, 'valor_unico' => !empty($o->x) ? (float) (($o->x->seOneShot ?? 0) ?: 0) : ($o->oneTime ?? 0), 'mensual' => !empty($o->x) ? x27Calc($o->x)['W'] : ($o->monthly ?? 0), 'plazo_meses' => !empty($o->x) ? ($o->x->duracion ?? '') : ($o->term ?? 0),
             'valor_total' => $valor($o), 'plazo_sin_gestion' => $sinAct['warn'],
-            'fecha_cierre' => $o->closeDate, 'proxima_tarea' => $pt ? $pt->title : null, 'fecha_proxima_tarea' => $pt ? $pt->due : null,
+            'fecha_cierre' => $o->closeDate ?? '', 'proxima_tarea' => $pt ? $pt->title : null, 'fecha_proxima_tarea' => $pt ? $pt->due : null,
             'dias_en_etapa' => $de, 'ultima_actividad' => $ultima, 'dias_sin_actividad' => $sa, 'alertas' => $alertas,
             'servicios' => isset($o->services) ? $o->services : [],
             'contactos' => array_values(array_filter(array_map(function ($id) use ($contactos) { if (!isset($contactos[$id])) return null; $k = $contactos[$id];
@@ -163,16 +210,16 @@ function resumenAgente($actual, $ajustes) {
     }
     usort($abiertas, function ($x, $y) { return $y['valor_total'] <=> $x['valor_total']; });
     // Ofertas vigentes = oportunidades en Upside (oferta entregada). La oportunidad es la oferta; el módulo OF anterior
-    // queda solo como historial en la pantalla. Días sin seguimiento: desde la entrega (Fecha presentación del funnel o
+    // queda solo como historial en la pantalla. Días sin seguimiento: desde la entrega (Fecha propuesta enviada o
     // ingreso a Upside) o desde la última gestión posterior.
     $ofertas = [];
     foreach ($opps as $o) {
         if ($o->status !== 'abierta' || $o->stage !== 'seguimiento') continue;
-        $ent = !empty($o->fx->pres) ? $o->fx->pres : (isset($o->stageEnteredAt) ? $o->stageEnteredAt : null);
-        $ref = $ent;
+        $ent = !empty($o->x->fechaPropuesta) ? $o->x->fechaPropuesta : (!empty($o->fx->pres) ? $o->fx->pres : (isset($o->stageEnteredAt) ? $o->stageEnteredAt : null));
+        $ref = !empty($o->carga) && $o->carga > $ent ? $o->carga : $ent;
         foreach (isset($acts[$o->id]) ? $acts[$o->id] : [] as $a) if ($a->date > $ref) $ref = $a->date;
         if (!empty($o->fx->ult) && $o->fx->ult <= $hoy && $o->fx->ult > $ref) $ref = $o->fx->ult;
-        $ofertas[] = ['codigo' => $o->code, 'estado' => 'Upside (oferta entregada)', 'oportunidad' => $o->name, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
+        $ofertas[] = ['codigo' => $o->code, 'estado' => 'Upside (cotizada, con posibilidad real)', 'oportunidad' => $o->name, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
             'entregada' => $ent, 'dias_sin_seguimiento' => $ref ? $dias($ref) : null, 'valor_total' => $valor($o)];
     }
     // Prospectos abiertos (los que no pasaron a oportunidad ni se descartaron)
@@ -261,7 +308,7 @@ function resumenAgente($actual, $ajustes) {
 
 
 $ETAPAS_CRM = ['identificada' => ['Identificada', 10], 'calificada' => ['Calificada', 20], 'levantamiento' => ['Levantamiento', 30],
-    'oferta' => ['Pipeline', 50], 'seguimiento' => ['Upside', 60], 'negociacion' => ['Forecast', 80]];
+    'oferta' => ['Pipeline', 10], 'seguimiento' => ['Upside', 30], 'negociacion' => ['Forecast', 70], 'adjudicado' => ['Adjudicado', 90]];
 $SERVICIOS_CRM = ['Guardias', 'Supervisión', 'CCTV', 'Control de acceso', 'Intrusión / alarmas', 'Protección perimetral', 'Analítica de video', 'LPR', 'Radares',
     'Monitoreo remoto 24/7', 'SOC', 'Comunicaciones', 'Integración de sistemas', 'Mantenimiento preventivo', 'Mantenimiento correctivo', 'Ingeniería / proyectos'];
 $INDUSTRIAS_CRM = ['Energía', 'Minería', 'Industria', 'Logística', 'Centros de distribución', 'Data Centers', 'Puertos', 'Retail', 'Salud', 'Educación', 'Construcción',
@@ -286,7 +333,7 @@ function etapaId($v, $ETAPAS) {
                       descripcion, [resultado], [fecha], [proxima_accion, fecha_proxima_accion]
                       (la próxima acción actualiza la oportunidad o el prospecto; no aplica a empresas)
    - proxima_accion:  oportunidad | prospecto, accion, fecha (en una oportunidad se registra como tarea: sobre las
-                      oportunidades solo se gestionan tareas; el estatus viene del Excel)
+                      oportunidades solo se gestionan tareas; la etapa la mueve la persona en la pantalla)
    - tarea:           titulo, vence (AAAA-MM-DD), [prioridad Alta|Media|Baja], [oportunidad | prospecto]
    - completar_tarea: tarea (id de la tarea, viene en el resumen)
    - actualizar_actividad: actividad (id, viene en «ultimas_notas» del resumen) y cualquiera de: resultado,

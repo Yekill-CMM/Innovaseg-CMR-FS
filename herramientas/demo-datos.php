@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../app/permisos.php';
 /* =========================================================================
    CRM FS - datos de demostración (todo inventado: personas, empresas, RUT, correos y montos)
 
@@ -119,51 +120,57 @@ function demoDatos($hoy = null) {
     };
     $O = function ($o) use (&$d, $f, $op) {
         $creada = $o['creada']; unset($o['creada']);
-        $base = ['crm' => true, 'currency' => 'CLP', 'oneTime' => 0, 'monthly' => 0, 'term' => 0, 'status' => 'abierta', 'contactIds' => [], 'competitors' => '', 'currentProvider' => '',
+        $base = ['crm' => true, 'oneTime' => 0, 'monthly' => 0, 'term' => 0, 'x' => [], 'status' => 'abierta', 'contactIds' => [], 'competitors' => '', 'currentProvider' => '',
             'need' => '', 'pain' => '', 'strategy' => '', 'risks' => '', 'probReason' => '', 'history' => [], 'siteId' => '', 'services' => [], 'nextAction' => '', 'nextActionDate' => ''];
         $o = array_merge($base, $o, ['code' => $op($creada), 'createdAt' => $f($creada), 'createdBy' => $o['ownerId'], 'updatedBy' => $o['ownerId']]);
         foreach (['closeDate', 'nextActionDate', 'stageEnteredAt', 'wonAt', 'lostAt'] as $k) if (isset($o[$k]) && is_int($o[$k])) $o[$k] = $f($o[$k]);
-        // Montos por tipo de negocio, como se ingresan en el CRM: física mensual, electrónica con habilitación + mensual,
-        // One Shot un solo monto e Integral con las dos partes separadas. La primera facturación, el mes siguiente al cierre.
-        $mon = (int) $o['monthly']; $uno = (int) $o['oneTime'];
-        if ($o['tipo'] === 'Seg. Electrónica' && $mon === 0) $o['tipo'] = 'One Shot';   // electrónica de un solo monto
-        if ($o['tipo'] === 'One Shot') $m = ['fis' => 0, 'ele' => 0, 'hab' => 0, 'one' => $uno + $mon * (int) $o['term']];
-        elseif ($o['tipo'] === 'Seg. Electrónica') $m = ['fis' => 0, 'ele' => $mon, 'hab' => $uno, 'one' => 0];
-        elseif ($o['tipo'] === 'Seg. Integral') { $fis = (int) (round($mon * 0.7 / 100000) * 100000); $m = ['fis' => $fis, 'ele' => $mon - $fis, 'hab' => $uno, 'one' => 0]; }
-        else $m = ['fis' => $mon, 'ele' => 0, 'hab' => $uno, 'one' => 0];
-        $o['montos'] = $m; $o['oneTime'] = $m['hab'] + $m['one']; $o['monthly'] = $m['fis'] + $m['ele'];
-        $cierre = $o['status'] === 'ganada' && !empty($o['wonAt']) ? $o['wonAt'] : $o['closeDate'];
-        $o['primeraFact'] = date('Y-m', strtotime(substr($cierre, 0, 7) . '-01 +1 month'));
+        // Campos de la planilla de Oportunidades 2027 (o.x), a partir del tipo y los montos de cada ejemplo
+        $mon = (int) $o['monthly']; $uno = (int) $o['oneTime']; $extra = $o['x']; $tipo = $o['tipo']; $plazo = (int) $o['term'] ?: ''; $gan = $o['status'] === 'ganada';
+        foreach (['tipo', 'monthly', 'oneTime', 'term'] as $k) unset($o[$k]);
+        $x = array_fill_keys(array_keys(PERM_X), ''); unset($x['code']);
+        $lineaE = in_array('Monitoreo remoto 24/7', $o['services'], true) ? 'seMonitoreo' : 'seProyecto';
+        if ($tipo === 'Seg. Física') $x['sf'] = $mon; elseif ($tipo === 'Seg. Integral') { $x['sf'] = (int) (round($mon * 0.7 / 100000) * 100000); $x[$lineaE] = $mon - $x['sf']; } elseif ($mon) $x[$lineaE] = $mon;
+        if ($uno) $x['seOneShot'] = $uno;
+        $ind = ''; foreach ($d['companies'] as $c) if ($c['id'] === $o['companyId']) $ind = $c['industry'];
+        $cierre = $gan ? $o['wonAt'] : $o['closeDate'];
+        $etapas = ['oferta' => 'Pipeline', 'seguimiento' => 'Upside', 'negociacion' => 'Forecast', 'adjudicado' => 'Adjudicado', 'adjudicada' => 'Booking'];
+        $cotizada = $o['stage'] !== 'oferta';
+        $x = array_merge($x, ['nombre' => $o['name'], 'vertical' => ['Puertos' => 'Puertos y Antepuertos', 'Logística' => 'Logística (Centros de Distribución)', 'Centros de distribución' => 'Logística (Centros de Distribución)', 'Acuicultura' => 'Salmoneras', 'Sanitaria' => 'Otros (Empresas)'][$ind] ?? $ind,
+            'tipoVenta' => strpos($o['name'], 'Renovación') === 0 ? 'Renovación' : 'Nueva', 'origen' => 'Interno', 'etapa' => $o['status'] === 'perdida' ? $o['cierre'] : $etapas[$o['stage']], 'creada' => $o['createdAt'], 'cambioEtapa' => $o['lostAt'] ?? $o['stageEnteredAt'],
+            'mesCierre' => substr($cierre, 0, 7) . '-01', 'mesImpl' => date('Y-m-d', strtotime(substr($cierre, 0, 7) . '-01 +1 month')), 'mgeCot' => 0.2, 'duracion' => $plazo,
+            'motivoPerdida' => $o['status'] === 'perdida' ? $o['lossReason'] : '', 'fechaPropuesta' => $cotizada ? $o['stageEnteredAt'] : '', 'linkPricing' => $cotizada ? 'https://pricing.example/' . $o['id'] : '']);
+        if ($gan) $x = array_merge($x, ['adjMensual' => $mon ?: '', 'adjOneShot' => $uno ?: '', 'mgeAdj' => 0.18]);
+        $x = array_merge($x, $extra); $o['x'] = $x;
+        if (!$gan) $o['closeDate'] = date('Y-m-t', strtotime($x['mesCierre']));
         $d['opps'][] = $o; return $o['code'];
     };
-    $P = ['identificada' => 10, 'calificada' => 20, 'levantamiento' => 30, 'oferta' => 50, 'seguimiento' => 60, 'negociacion' => 80, 'adjudicada' => 100];
+    $P = ['identificada' => 10, 'calificada' => 20, 'levantamiento' => 30] + PERM_PROB;
     $o = function ($id, $owner, $name, $co, $site, $tipo, $stage, $creada, $extra) use ($O, $P) {
         return $O(array_merge(['id' => $id, 'ownerId' => $owner, 'name' => $name, 'companyId' => $co, 'siteId' => $site, 'tipo' => $tipo, 'stage' => $stage, 'prob' => $P[$stage] ?? 0, 'creada' => $creada, 'stageEnteredAt' => -10], $extra));
     };
     // Subgerencia Norte
-    $o('do01', 'sN', 'Seguridad integral faena Quillagua 2027-2029', 'dc02', 'dc02s0', 'Seg. Integral', 'negociacion', -95, ['monthly' => 92000000, 'term' => 36, 'oneTime' => 140000000, 'closeDate' => 15, 'stageEnteredAt' => -12, 'contactIds' => ['dk03', 'dk04'], 'services' => ['Guardias', 'Supervisión', 'CCTV', 'Monitoreo remoto 24/7'], 'need' => 'Renovación del contrato de seguridad con tecnificación', 'pain' => 'Robos de cobre en botaderos y alta rotación de guardias', 'competitors' => 'Dos empresas nacionales de guardias', 'currentProvider' => 'Proveedor nacional de guardias', 'strategy' => 'Bajar dotación nocturna con radares y analítica sobre el perímetro', 'risks' => 'Contratos pide revisar reajuste polinómico', 'nextAction' => 'Reunión de cierre con Contratos', 'nextActionDate' => 2]);
+    $o('do01', 'sN', 'Seguridad integral faena Quillagua 2027-2029', 'dc02', 'dc02s0', 'Seg. Integral', 'negociacion', -95, ['x' => ['obs' => 'Oferta (SSFF): OF-1187 | Contratos pide revisar el reajuste'], 'monthly' => 92000000, 'term' => 36, 'oneTime' => 140000000, 'closeDate' => 15, 'stageEnteredAt' => -12, 'contactIds' => ['dk03', 'dk04'], 'services' => ['Guardias', 'Supervisión', 'CCTV', 'Monitoreo remoto 24/7'], 'need' => 'Renovación del contrato de seguridad con tecnificación', 'pain' => 'Robos de cobre en botaderos y alta rotación de guardias', 'competitors' => 'Dos empresas nacionales de guardias', 'currentProvider' => 'Proveedor nacional de guardias', 'strategy' => 'Bajar dotación nocturna con radares y analítica sobre el perímetro', 'risks' => 'Contratos pide revisar reajuste polinómico', 'nextAction' => 'Reunión de cierre con Contratos', 'nextActionDate' => 2]);
     $o('do02', 'sN', 'Control de acceso vehicular puerto Tocopilla', 'dc02', 'dc02s3', 'Seg. Electrónica', 'oferta', -8, ['oneTime' => 58000000, 'closeDate' => 70, 'stageEnteredAt' => -4, 'contactIds' => ['dk05'], 'services' => ['Control de acceso', 'LPR'], 'nextAction' => 'Visita técnica al puerto', 'nextActionDate' => 6]);
     $o('do03', 'eN1', 'CCTV y perimetral Parque FV Pampa Clara', 'dc01', 'dc01s0', 'Seg. Electrónica', 'oferta', -60, ['oneTime' => 165000000, 'monthly' => 4200000, 'term' => 36, 'closeDate' => 30, 'stageEnteredAt' => -15, 'contactIds' => ['dk01', 'dk02'], 'services' => ['CCTV', 'Protección perimetral', 'Analítica de video', 'Monitoreo remoto 24/7'], 'need' => 'Robo de cable en strings y hurto de paneles', 'pain' => 'Penalizaciones por indisponibilidad de la planta', 'competitors' => 'Integrador regional', 'currentProvider' => 'Guardias del EPC', 'strategy' => 'Perímetro de 7 km con fibra sensora y cámaras térmicas', 'nextAction' => 'Presentar oferta técnica al gerente de operación', 'nextActionDate' => 0]);
     $o('do04', 'eN1', 'Monitoreo 24/7 subestación elevadora Pampa Clara', 'dc01', 'dc01s1', 'Seg. Electrónica', 'adjudicada', -110, ['status' => 'ganada', 'monthly' => 3100000, 'term' => 36, 'closeDate' => -18, 'wonAt' => -18, 'wonDoc' => 'OC 4500-0071 (inventada)', 'stageEnteredAt' => -18, 'contactIds' => ['dk01'], 'services' => ['Monitoreo remoto 24/7', 'CCTV'], 'nextAction' => 'Traspaso a operaciones', 'nextActionDate' => -18]);
-    $o('do05', 'eN1', 'Guardias planta de óxidos Quillagua', 'dc02', 'dc02s1', 'Seg. Física', 'seguimiento', -40, ['monthly' => 21000000, 'term' => 24, 'closeDate' => 20, 'stageEnteredAt' => -9, 'contactIds' => ['dk03'], 'services' => ['Guardias', 'Supervisión'], 'nextAction' => 'Seguimiento de la oferta con Hernán Cortés', 'nextActionDate' => -2]);
-    $o('do06', 'eN2', 'Monitoreo remoto subestaciones Los Loros y Pajonales', 'dc03', 'dc03s0', 'Seg. Electrónica', 'negociacion', -85, ['currency' => 'UF', 'oneTime' => 1400, 'monthly' => 165, 'term' => 36, 'closeDate' => 10, 'stageEnteredAt' => -6, 'contactIds' => ['dk06', 'dk07'], 'services' => ['Monitoreo remoto 24/7', 'Intrusión / alarmas', 'CCTV'], 'need' => 'Supervisión de subestaciones no atendidas', 'pain' => 'Intrusiones en patio de alta tensión', 'nextAction' => 'Enviar condiciones revisadas', 'nextActionDate' => 1]);
-    $o('do07', 'eN2', 'Rondas móviles puerto Tocopilla', 'dc02', 'dc02s3', 'Seg. Física', 'perdida', -120, ['status' => 'perdida', 'stage' => 'seguimiento', 'prob' => 0, 'monthly' => 7800000, 'term' => 24, 'closeDate' => -25, 'lostAt' => -25, 'lossReason' => 'Precio', 'lossComment' => 'Competidor ofertó 15 % bajo nuestro valor', 'stageEnteredAt' => -40]);
+    $o('do05', 'eN1', 'Guardias planta de óxidos Quillagua', 'dc02', 'dc02s1', 'Seg. Física', 'seguimiento', -40, ['x' => ['obs' => 'Oferta (SSFF): OF-1203'], 'monthly' => 21000000, 'term' => 24, 'closeDate' => 20, 'stageEnteredAt' => -9, 'contactIds' => ['dk03'], 'services' => ['Guardias', 'Supervisión'], 'nextAction' => 'Seguimiento de la oferta con Hernán Cortés', 'nextActionDate' => -2]);
+    $o('do06', 'eN2', 'Monitoreo remoto subestaciones Los Loros y Pajonales', 'dc03', 'dc03s0', 'Seg. Electrónica', 'negociacion', -85, ['x' => ['obs' => 'Presale (SSEE): PRE-2041 | Incluye repuestos críticos'], 'oneTime' => 54600000, 'monthly' => 6435000, 'term' => 36, 'closeDate' => 10, 'stageEnteredAt' => -6, 'contactIds' => ['dk06', 'dk07'], 'services' => ['Monitoreo remoto 24/7', 'Intrusión / alarmas', 'CCTV'], 'need' => 'Supervisión de subestaciones no atendidas', 'pain' => 'Intrusiones en patio de alta tensión', 'nextAction' => 'Enviar condiciones revisadas', 'nextActionDate' => 1]);
+    $o('do07', 'eN2', 'Rondas móviles puerto Tocopilla', 'dc02', 'dc02s3', 'Seg. Física', 'perdida', -120, ['status' => 'perdida', 'stage' => 'seguimiento', 'prob' => 0, 'monthly' => 7800000, 'term' => 24, 'closeDate' => -25, 'lostAt' => -25, 'cierre' => 'No adjudicado', 'lossReason' => 'Precio', 'lossComment' => 'Competidor ofertó 15 % bajo nuestro valor', 'stageEnteredAt' => -40]);
     $o('do08', 'eN2', 'Analítica de video subestación Diego de Almagro Norte', 'dc14', 'dc14s2', 'Seg. Electrónica', 'oferta', -22, ['oneTime' => 47000000, 'closeDate' => 40, 'stageEnteredAt' => -7, 'contactIds' => ['dk20'], 'services' => ['Analítica de video', 'CCTV'], 'nextAction' => 'Cerrar arquitectura con Marta Henríquez', 'nextActionDate' => 3]);
     $o('do09', 'eN3', 'Seguridad integral planta piloto H2V Mejillones', 'dc04', 'dc04s0', 'Seg. Integral', 'oferta', -18, ['oneTime' => 75000000, 'monthly' => 18000000, 'term' => 24, 'closeDate' => 85, 'stageEnteredAt' => -5, 'contactIds' => ['dk08'], 'services' => ['Guardias', 'Control de acceso', 'CCTV', 'Ingeniería / proyectos'], 'nextAction' => 'Levantamiento en terreno', 'nextActionDate' => 4]);
     $o('do10', 'eN3', 'Mantenimiento preventivo sistemas Paposo', 'dc05', 'dc05s0', 'One Shot', 'oferta', -30, ['oneTime' => 26000000, 'closeDate' => 25, 'stageEnteredAt' => -12, 'contactIds' => ['dk09'], 'services' => ['Mantenimiento preventivo'], 'nextAction' => 'Llamar a Rocío Valenzuela por la oferta', 'nextActionDate' => -1]);
     $o('do11', 'eN4', 'Guardias y CCTV CD Alto Hospicio', 'dc06', 'dc06s0', 'Seg. Integral', 'adjudicada', -90, ['status' => 'ganada', 'monthly' => 14500000, 'term' => 24, 'closeDate' => -35, 'wonAt' => -35, 'wonDoc' => 'Contrato firmado (inventado)', 'stageEnteredAt' => -35, 'contactIds' => ['dk10'], 'services' => ['Guardias', 'CCTV']]);
     $o('do12', 'eN4', 'Control de acceso faena El Molle', 'dc07', 'dc07s0', 'Seg. Electrónica', 'oferta', -3, ['oneTime' => 32000000, 'closeDate' => 110, 'stageEnteredAt' => -3, 'contactIds' => ['dk11'], 'services' => ['Control de acceso'], 'nextAction' => 'Confirmar interés con Sofía Carvajal', 'nextActionDate' => 5]);
     // Subgerencia Sur
-    $o('do13', 'sS', 'Renovación seguridad CD Lo Aguirre', 'dc11', 'dc11s0', 'Seg. Integral', 'seguimiento', -50, ['monthly' => 24000000, 'term' => 36, 'closeDate' => 18, 'stageEnteredAt' => -10, 'contactIds' => ['dk16'], 'services' => ['Guardias', 'CCTV', 'Monitoreo remoto 24/7'], 'nextAction' => 'Reunión con Daniela Fuentes por la oferta', 'nextActionDate' => 1]);
+    $o('do13', 'sS', 'Renovación seguridad CD Lo Aguirre', 'dc11', 'dc11s0', 'Seg. Integral', 'seguimiento', -50, ['x' => ['linkPricing' => ''], 'monthly' => 24000000, 'term' => 36, 'closeDate' => 18, 'stageEnteredAt' => -10, 'contactIds' => ['dk16'], 'services' => ['Guardias', 'CCTV', 'Monitoreo remoto 24/7'], 'nextAction' => 'Reunión con Daniela Fuentes por la oferta', 'nextActionDate' => 1]);
     $o('do14', 'sS', 'Mantenimiento correctivo red de subestaciones', 'dc14', 'dc14s0', 'One Shot', 'adjudicada', -70, ['status' => 'ganada', 'oneTime' => 38000000, 'closeDate' => -8, 'wonAt' => -8, 'wonDoc' => 'OC 7700-0123 (inventada)', 'stageEnteredAt' => -8, 'contactIds' => ['dk19'], 'services' => ['Mantenimiento correctivo'], 'nextAction' => 'Traspaso a operaciones', 'nextActionDate' => -8]);
-    $o('do15', 'eS1', 'CCTV térmico y perimetral parque eólico Lomas', 'dc08', 'dc08s0', 'Seg. Electrónica', 'negociacion', -75, ['oneTime' => 132000000, 'monthly' => 3600000, 'term' => 36, 'closeDate' => 12, 'stageEnteredAt' => -5, 'contactIds' => ['dk12'], 'services' => ['CCTV', 'Protección perimetral', 'Radares', 'Monitoreo remoto 24/7'], 'need' => 'Robo de cobre en aerogeneradores', 'pain' => 'Tres robos en el último trimestre', 'nextAction' => 'Negociación final con Ricardo Sandoval', 'nextActionDate' => 2]);
-    $o('do16', 'eS1', 'Monitoreo 24/7 subestaciones Cautín y Antuco', 'dc14', 'dc14s0', 'Seg. Electrónica', 'oferta', -28, ['currency' => 'UF', 'oneTime' => 900, 'monthly' => 120, 'term' => 36, 'closeDate' => 35, 'stageEnteredAt' => -14, 'contactIds' => ['dk19'], 'services' => ['Monitoreo remoto 24/7', 'Intrusión / alarmas'], 'nextAction' => 'Ajustar la oferta con el gerente de O&M', 'nextActionDate' => 0]);
+    $o('do15', 'eS1', 'CCTV térmico y perimetral parque eólico Lomas', 'dc08', 'dc08s0', 'Seg. Electrónica', 'adjudicado', -75, ['x' => ['obs' => 'Presale (SSEE): PRE-2058', 'adjMensual' => 3600000, 'adjOneShot' => 128000000], 'oneTime' => 132000000, 'monthly' => 3600000, 'term' => 36, 'closeDate' => 12, 'stageEnteredAt' => -5, 'contactIds' => ['dk12'], 'services' => ['CCTV', 'Protección perimetral', 'Radares', 'Monitoreo remoto 24/7'], 'need' => 'Robo de cobre en aerogeneradores', 'pain' => 'Tres robos en el último trimestre', 'nextAction' => 'Pedir la orden de compra a Ricardo Sandoval', 'nextActionDate' => 2]);
+    $o('do16', 'eS1', 'Monitoreo 24/7 subestaciones Cautín y Antuco', 'dc14', 'dc14s0', 'Seg. Electrónica', 'oferta', -28, ['oneTime' => 35100000, 'monthly' => 4680000, 'term' => 36, 'closeDate' => 35, 'stageEnteredAt' => -14, 'contactIds' => ['dk19'], 'services' => ['Monitoreo remoto 24/7', 'Intrusión / alarmas'], 'nextAction' => 'Ajustar la oferta con el gerente de O&M', 'nextActionDate' => 0]);
     $o('do17', 'eS1', 'Guardias subestación elevadora Lomas', 'dc08', 'dc08s1', 'Seg. Física', 'adjudicada', -130, ['status' => 'ganada', 'monthly' => 6200000, 'term' => 24, 'closeDate' => -45, 'wonAt' => -45, 'wonDoc' => 'Contrato firmado (inventado)', 'stageEnteredAt' => -45, 'contactIds' => ['dk12'], 'services' => ['Guardias']]);
     $o('do18', 'eS2', 'Protección portuaria y LPR Terminal Bahía Lenga', 'dc09', 'dc09s0', 'Seg. Integral', 'oferta', -45, ['oneTime' => 98000000, 'monthly' => 31000000, 'term' => 36, 'closeDate' => 28, 'stageEnteredAt' => -16, 'contactIds' => ['dk13', 'dk14'], 'services' => ['Guardias', 'LPR', 'Control de acceso', 'CCTV'], 'need' => 'Cumplimiento del código PBIP y control de camiones', 'competitors' => 'Proveedor internacional', 'nextAction' => 'Entregar la oferta a la gerenta de terminal', 'nextActionDate' => 3]);
-    $o('do19', 'eS2', 'CCTV Parque FV Colchagua', 'dc13', 'dc13s0', 'Seg. Electrónica', 'perdida', -100, ['status' => 'perdida', 'stage' => 'oferta', 'prob' => 0, 'oneTime' => 54000000, 'closeDate' => -30, 'lostAt' => -30, 'lossReason' => 'Cliente postergó', 'lossComment' => 'El EPC movió la puesta en marcha a 2027', 'stageEnteredAt' => -50]);
+    $o('do19', 'eS2', 'CCTV Parque FV Colchagua', 'dc13', 'dc13s0', 'Seg. Electrónica', 'perdida', -100, ['status' => 'perdida', 'stage' => 'oferta', 'prob' => 0, 'oneTime' => 54000000, 'closeDate' => -30, 'lostAt' => -30, 'cierre' => 'Desierto', 'lossReason' => 'Cliente desistió', 'lossComment' => 'El EPC movió la puesta en marcha a 2027', 'stageEnteredAt' => -50]);
     $o('do20', 'eS3', 'Seguridad integral Planta Itata', 'dc10', 'dc10s0', 'Seg. Integral', 'oferta', -14, ['oneTime' => 60000000, 'monthly' => 38000000, 'term' => 36, 'closeDate' => 90, 'stageEnteredAt' => -6, 'contactIds' => ['dk15'], 'services' => ['Guardias', 'Supervisión', 'CCTV', 'Control de acceso'], 'nextAction' => 'Recorrido por patio de maderas', 'nextActionDate' => 7]);
     $o('do21', 'eS4', 'Monitoreo remoto centros de cultivo Reloncaví', 'dc12', 'dc12s1', 'Seg. Electrónica', 'oferta', -10, ['oneTime' => 41000000, 'monthly' => 2900000, 'term' => 24, 'closeDate' => 75, 'stageEnteredAt' => -4, 'contactIds' => ['dk17'], 'services' => ['CCTV', 'Radares', 'Monitoreo remoto 24/7'], 'nextAction' => 'Enviar propuesta preliminar', 'nextActionDate' => 2]);
-    foreach ($d['opps'] as &$x) if (!isset($x['closeDate'])) $x['closeDate'] = $f(60); unset($x);
 
     // ---- Prospectos (por dueño)
     $L = function ($id, $owner, $co, $ct, $src, $stage, $pot, $problem, $svc, $next, $nd, $creada, $extra = []) use (&$d, $f) {
@@ -265,11 +272,14 @@ function demoDatos($hoy = null) {
     };
     $cod = function ($id) use (&$d) { foreach ($d['opps'] as $x) if ($x['id'] === $id) return $x['code']; return $id; };
     $au(-6, '10:14', 'eN2', $cod('do06'), 'Etapa', 'Upside', 'Forecast');
-    $au(-5, '16:40', 'eS1', $cod('do15'), 'Etapa', 'Upside', 'Forecast');
+    $au(-5, '16:40', 'eS1', $cod('do15'), 'Etapa', 'Forecast', 'Adjudicado');
     $au(-2, '09:05', 'sN', $cod('do01'), 'Monto', '$3.600.000.000', '$3.452.000.000');
 
     $d['config'] = json_decode(file_get_contents(__DIR__ . '/../config/config-crm.default.json'), true);
     $d['config']['targets'] = DEMO_METAS;
+    // Listas de la planilla: márgenes y comisiones inventados
+    $d['config']['listas27'] = ['kam' => ['Paula Cifuentes', 'Javier Núñez'], 'mge' => ['SSFF Guardias' => 0.1, 'SSEE One Shot' => 0.2, 'SSEE Proyecto' => 0.2, 'SSEE Monitoreo' => 0.25, 'SSEE Mantenimiento' => 0.2],
+        'comision' => ['SF|Interno|Nueva' => [0.1, 0.1, 1], 'SE|Interno|Nueva' => [0.2, 0.2, 1], 'OS|Interno|Nueva' => [0.01, 0.2, 1]], 'objetivo' => ['Energía' => 'Sí', 'Minería' => 'Sí'], 'exclusiva' => (object) []];
     $d['seq'] = ['opp' => 0, 'offer' => 104, 'lead' => count($d['leads'])];
     $d['savedAt'] = $t0 * 1000;
     return json_decode(json_encode($d, JSON_UNESCAPED_UNICODE));

@@ -20,8 +20,8 @@
    - Oportunidades: OP-AAMMDD-NN (fecha de creación y correlativo del día). El código que
      trae la pantalla es provisional: el servidor pone el definitivo y lo corrige también en
      la auditoría, tareas y actividades nuevas que lo mencionan. El código de una oportunidad
-     no cambia después de creada. En el CRM FS no entra nada por Excel: toda oportunidad
-     nueva recibe su OP, venga con el código que venga.
+     no cambia después de creada. Toda oportunidad nueva recibe su OP, también las de la
+     carga inicial, que además conservan el ID del Excel en x.code.
    - Prospectos: si dos personas crean a la vez el mismo PR-AAAA-NNNN, el segundo recibe
      el siguiente número libre.
    ========================================================================= */
@@ -75,7 +75,14 @@ function guardMezclarRegistro($antes, $despues, $actual, $ignorar) {
         if ($va === $vd) continue;                       // la pantalla no cambió este campo
         $vs = $j($s, $k);
         if ($vs === $vd) continue;                       // el servidor ya tiene ese valor
-        if ($vs !== $va) return null;                    // otra persona cambió el mismo campo
+        if ($vs !== $va) {                               // otra persona cambió el mismo campo
+            // Los campos de la planilla (x) y de la reunión (r27) se juntan uno por uno
+            if (in_array($k, ['x', 'r27'], true) && isset($a[$k], $d[$k], $s[$k]) && is_object($a[$k]) && is_object($d[$k]) && is_object($s[$k])) {
+                $m = guardMezclarRegistro($a[$k], $d[$k], $s[$k], []); if ($m === null) return null;
+                $res->$k = $m; continue;
+            }
+            return null;
+        }
         if (array_key_exists($k, $d)) $res->$k = permCopia($d[$k]); else unset($res->$k);
     }
     return $res;

@@ -13,6 +13,7 @@ function base(){
  s.companies=[{id:'C1',legalName:'Eólica Norte SpA',tradeName:'Eólica Norte',industry:'Energía',sites:[],createdAt:'2026-11-01'}];
  s.opps=[{id:'O1',code:'OP-261120-01',crm:true,name:'CCTV parque',companyId:'C1',ownerId:'eN1',status:'abierta',stage:'oferta',prob:50,currency:'CLP',oneTime:10000000,monthly:0,term:0,closeDate:'2027-02-01',contactIds:[],services:[],history:[],createdAt:'2026-11-20',stageEnteredAt:'2026-11-20'},
   {id:'O2',code:'OP-261120-02',crm:true,name:'Monitoreo subestación',companyId:'C1',ownerId:'eN1',status:'abierta',stage:'oferta',prob:50,currency:'CLP',oneTime:5000000,monthly:0,term:0,closeDate:'2027-02-01',contactIds:[],services:[],history:[],createdAt:'2026-11-20',stageEnteredAt:'2026-11-20'}];
+ s.opps.forEach(d.window.eval('migrarOpp27'));   // ya con los campos de la planilla
  s.seq=Object.assign({},s.seq,{opUlt:'OP-261120-02'});s.savedAt=1000;
  return s}
 // srv.responder(cuerpo): respuesta del POST (por defecto: aplica sin conflictos y devuelve lo tocado)
@@ -47,7 +48,7 @@ function abrir(data){
  const tablas=p?p.cambios.registros.map(r=>r.t+':'+(r.antes?'cambio':'alta')).sort().join(', '):'';
  ok(tablas==='audit:alta, opps:cambio','solo la oportunidad cambiada y su movimiento de auditoría: '+tablas);
  const ro=p&&p.cambios.registros.find(r=>r.t==='opps');
- ok(ro&&ro.antes.prob===50&&ro.despues.prob===60,'con la versión que había (antes) y la nueva (después)');
+ ok(ro&&ro.antes.prob===10&&ro.despues.prob===60,'con la versión que había (antes) y la nueva (después)');
  ok(t.E('STORE.rev')===6&&t.E('localStorage.getItem("fs-crm-proto-v1-pend")')===null,'queda en la nueva revisión y sin pendientes');
  t.E(`byId(S.opps,'O2').name='Monitoreo subestación Cardones';save()`);await espera(1200);
  p=t.srv.posts[1];
@@ -63,7 +64,7 @@ function abrir(data){
  t.E('closeModal()');
  t.srv.responder=(b,vista)=>{t.srv.rev++;const o=b.cambios.registros.find(r=>r.t==='opps').despues;const fin=Object.assign({},o,{code:'OP-'+k+'-03'});t.srv.data.opps.push(fin);
   return{rev:t.srv.rev,codigos:{[o.code]:fin.code},registros:b.cambios.registros.map(r=>({t:r.t,id:r.id,datos:r.t==='opps'?fin:Object.assign({},r.despues,{entity:fin.code})})),doc:{seq:Object.assign({},t.srv.data.seq,{opUlt:fin.code})}}};
- t.E(`(()=>{const o=nuevaOpp({name:'Control de acceso',tipo:'Seg. Electrónica',oneTime:'3000000',closeDate:addDays(20),nextAction:'x',nextActionDate:todayIso},{companyId:'C1'});S.opps.push(o);audit(o.code,'Creación','',o.name);save();window.__nueva=o.id})()`);await espera(1200);
+ t.E(`(()=>{const o=nuevaOpp({nombre:'Control de acceso',etapa:'Pipeline',seOneShot:'3000000',nextAction:'x',nextActionDate:todayIso},{companyId:'C1'});S.opps.push(o);audit(o.code,'Creación','',o.name);save();window.__nueva=o.id})()`);await espera(1200);
  ok(t.E('byId(S.opps,__nueva).code')==='OP-'+k+'-03','la pantalla toma el código que asignó el servidor');
  ok(t.E('STORE.base.opps.find(o=>o.id===__nueva).code')==='OP-'+k+'-03'&&t.E('S.seq.opUlt')==='OP-'+k+'-03','y lo deja en su base (el próximo provisional parte de ahí)');
  t.E(`byId(S.opps,__nueva).prob=70;save()`);await espera(1200);

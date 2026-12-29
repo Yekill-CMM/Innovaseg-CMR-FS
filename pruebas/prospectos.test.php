@@ -84,7 +84,7 @@ $etq = array_column($res['oportunidades_abiertas'], 'etapa');
 $ok($etq && !array_filter($etq, function ($e) { return !preg_match('/^(Pipeline|Upside|Forecast|Booking) \(/', $e); }), 'las etapas de oportunidad llegan con su significado (p. ej. «Pipeline (oferta en desarrollo)»)');
 $u = $cargar()->data; foreach ($u->opps as $o) if ($o->status === 'abierta') { $o->stage = 'seguimiento'; $o->stageEnteredAt = date('Y-m-d', strtotime('-9 days')); }
 $ru = resumenAgente((object) ['rev' => 1, 'savedAt' => 0, 'data' => $u], null);
-$ok(count($ru['ofertas_vigentes']) >= 1 && $ru['ofertas_vigentes'][0]['estado'] === 'Upside (oferta entregada)' && preg_match('/^CM-/', $ru['ofertas_vigentes'][0]['codigo']), 'las ofertas vigentes de Joan son las oportunidades en Upside, con su código CM');
+$ok(count($ru['ofertas_vigentes']) >= 1 && $ru['ofertas_vigentes'][0]['estado'] === 'Upside (cotizada, con posibilidad real)' && preg_match('/^CM-/', $ru['ofertas_vigentes'][0]['codigo']), 'las ofertas vigentes de Joan son las oportunidades en Upside, con su código CM');
 $t = $cargar()->data; $nt = count($t->tasks);
 $rt = $aplicar($t, [['tipo' => 'proxima_accion', 'oportunidad' => 'CM-261112-09', 'accion' => 'Enviar aclaración', 'fecha' => '2026-11-20']]);
 $opT = null; foreach ($t->opps as $o) if ($o->code === 'CM-261112-09') $opT = $o;
@@ -109,7 +109,8 @@ $aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' =>
 $w = array_values(array_filter($p->plans, function ($x) { return $x->week === '01-27'; }));
 $ok(count($p->plans) === 2 && $w && $w[0]->month === '2027-01', 'otra semana crea su propio plan (01-27 parte el lunes 4 de enero de 2027)');
 $w53 = $aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'X', 'semana' => '53-26']]);
-$ok(is_array($w53) && end($p->plans)->month === '2026-12', 'la semana 53-26 existe (lunes 28-12-2026)');
+$p53 = array_values(array_filter($p->plans, function ($x) { return $x->week === '53-26'; }));
+$ok(is_array($w53) && $p53 && $p53[0]->month === '2026-12', 'la semana 53-26 existe (lunes 28-12-2026)');
 foreach (['54-26', '00-26', '53-27', '2026-11', '7-26'] as $mala) { $rm = $aplicar($cargar()->data, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'X', 'semana' => $mala]]); $ok(is_string($rm) && strpos($rm, 'semana inválida') !== false, "rechaza la semana «{$mala}»"); }
 $viejo = $cargar()->data; $viejo->plans = [(object) ['id' => 'pv', 'name' => 'Plan Energía noviembre 2026', 'vertical' => 'Energía', 'month' => date('Y-m'), 'status' => 'Activo', 'ownerId' => 'u1', 'targets' => []]];
 $aplicar($viejo, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'Solar Norte SpA']]);

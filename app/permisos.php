@@ -31,6 +31,7 @@
    - Eliminar o fusionar una empresa o un contacto: solo el administrador (y siempre que
      no tenga historial: ver validarBajas).
    - Configuración, modo y reemplazo completo de los datos: solo el administrador.
+   - Carga inicial desde Excel: solo el administrador y una vez por persona (cargaInicial).
    - Auditoría de la pantalla: solo se agregan movimientos, firmados por quien guarda.
 
    La pantalla sigue enviando su copia completa (la que ve). permAplicar compara esa
@@ -184,6 +185,7 @@ function permAplicar($full, $nuevo, $ctx) {
     $idx = permIndice($full); $idxN = permIndice($nuevo);
     // el dueño de facturas, actas y ofertas sin dueño propio se resuelve con las oportunidades vigentes y las que llegan
     $idxAmbos = ['opps' => $idx['opps'] + $idxN['opps'], 'leads' => $idx['leads'] + $idxN['leads'], 'offers' => $idx['offers'] + $idxN['offers']];
+    permReglasOpp($full, $nuevo, $ctx);
     $out = new stdClass();
     $claves = array_unique(array_merge(array_keys(get_object_vars($full)), array_keys(get_object_vars($nuevo))));
     foreach ($claves as $k) {
@@ -196,6 +198,7 @@ function permAplicar($full, $nuevo, $ctx) {
             continue;
         }
         // Claves del documento
+        if ($k === 'cargaInicial') { $c = permCargas($antes, $tiene ? $nuevo->$k : null, $ctx); if ($c !== null) $out->$k = $c; continue; }
         if ($k === 'seq') { $out->seq = permSeq($antes, $tiene ? $nuevo->seq : null); continue; }
         if ($ctx->admin) { if ($tiene) $out->$k = $nuevo->$k; continue; }                                        // administrador: lo que envía
         if (in_array($k, ['savedAt', 'lastBackup'], true)) { if ($tiene) $out->$k = $nuevo->$k; elseif ($antes !== null) $out->$k = $antes; continue; }
@@ -244,7 +247,11 @@ function permFusionarLista($tabla, $full, $previo, $nuevo, $ctx, $idx) {
             $da = permDueno($tabla, $antes, $idx); $dn = permDueno($tabla, $x, $idx);
             if (!permEnAlcance($ctx, $da) && !permEditaActividad($ctx, $tabla, $antes, $x, $idx)) { permNo($ctx, 'cambiar', $tabla, $antes); continue; }
             if ($dn !== $da && !permAsignable($ctx, $dn)) { permNo($ctx, $tabla === 'tasks' ? 'asignar a esa persona' : 'traspasar a esa persona', $tabla, $antes); continue; }
-            if ($tabla === 'opps' && ($falta = permOppIncompleta($antes, $x)) !== '') { $ctx->avisos[] = 'No se guardó el cambio de la oportunidad «' . permNombre($tabla, $antes) . "»: $falta"; continue; }
+            if ($tabla === 'opps') {
+                permNormalizaOpp($antes, $x);
+                if (($falta = permOppIncompleta($antes, $x, $ctx)) !== '') { $ctx->avisos[] = 'No se guardó el cambio de la oportunidad «' . permNombre($tabla, $antes) . "»: $falta"; continue; }
+                permCodProyAnotar($ctx, $antes, $x);
+            }
         }
         $reemplazo[$id] = $x;
     }
@@ -256,9 +263,13 @@ function permFusionarLista($tabla, $full, $previo, $nuevo, $ctx, $idx) {
         }
         if ($tabla === 'audit') { $x->userId = $ctx->id; }
         elseif (in_array($tabla, PERM_PUBLICAS, true)) { if (!$ctx->admin) continue; }
-        elseif ($compartida) { foreach (PERM_TRAZA as $c) unset($x->$c); $x->createdBy = $ctx->id; }
+        elseif ($compartida) { foreach (PERM_TRAZA as $c) unset($x->$c); $x->createdBy = $ctx->admin && $tabla === 'companies' && isset($ctx->dir[permTxt($x, 'carga')]) ? $x->carga : $ctx->id; }   // carga inicial: la empresa queda como creada por esa persona
         elseif (!permAsignable($ctx, permDueno($tabla, $x, $idx)) && !($ctx->alc === null && permDueno($tabla, $x, $idx) === '')) { permNo($ctx, 'crear', $tabla, $x); continue; }
-        if ($tabla === 'opps' && ($falta = permOppIncompleta(null, $x)) !== '') { $ctx->avisos[] = 'No se guardó la oportunidad nueva «' . permNombre($tabla, $x) . "»: $falta"; continue; }
+        if ($tabla === 'opps') {
+            permNormalizaOpp(null, $x);
+            if (($falta = permOppIncompleta(null, $x, $ctx)) !== '') { $ctx->avisos[] = 'No se guardó la oportunidad nueva «' . permNombre($tabla, $x) . "»: $falta"; continue; }
+            permCodProyAnotar($ctx, null, $x);
+        }
         $altas[$id] = $x;
     }
     // Resultado: el orden de los datos completos, con las altas detrás del registro que las antecede en la pantalla
@@ -275,30 +286,119 @@ function permFusionarLista($tabla, $full, $previo, $nuevo, $ctx, $idx) {
     return $res;
 }
 
-/* Etapas y estados de una oportunidad. Moverla a Booking, perdida o postergada exige sus datos, venga el cambio
-   del Kanban, de la ficha o de otro cliente: sin ellos el servidor deja la versión que tenía y avisa. */
-const PERM_ETAPAS = ['identificada', 'calificada', 'levantamiento', 'ingenieria', 'oferta', 'seguimiento', 'negociacion', 'adjudicada'];
-const PERM_ESTADOS = ['abierta', 'ganada', 'perdida', 'postergada'];
-function permFecha($v) { return is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1; }
+/* ---------- Oportunidades: campos de la planilla 2027 y reglas de etapa ----------
+   Los campos van en x, con las claves y tipos de la planilla (X27_OPP en index.html). Moverla a Upside, a Booking o
+   cerrarla sin venta exige sus datos, venga el cambio del Kanban, de la ficha o de otro cliente: sin ellos el servidor
+   deja la versión que tenía y avisa. La etapa de la planilla y la probabilidad las pone el servidor según la etapa. */
+const PERM_ETAPAS = ['identificada', 'calificada', 'levantamiento', 'ingenieria', 'oferta', 'seguimiento', 'negociacion', 'adjudicado', 'adjudicada'];
+const PERM_PROB = ['oferta' => 10, 'seguimiento' => 30, 'negociacion' => 70, 'adjudicado' => 90, 'adjudicada' => 100];
+const PERM_X_ETAPA = ['oferta' => 'Pipeline', 'seguimiento' => 'Upside', 'negociacion' => 'Forecast', 'adjudicado' => 'Adjudicado', 'adjudicada' => 'Booking'];
+const PERM_ESTADOS = ['abierta', 'ganada', 'perdida'];
+const PERM_CIERRES = ['No adjudicado', 'Desierto'];
+const PERM_X = ['code' => 'txt', 'vertical' => 'txt', 'nombre' => 'txt', 'kam' => 'txt', 'tipoVenta' => 'txt', 'origen' => 'txt', 'etapa' => 'txt',
+    'creada' => 'fecha', 'cambioEtapa' => 'fecha', 'mesCierre' => 'fecha', 'mesImpl' => 'fecha',
+    'sf' => 'num', 'siGuardias' => 'num', 'siProyecto' => 'num', 'siMonitoreo' => 'num', 'siMant' => 'num', 'seOneShot' => 'num', 'seProyecto' => 'num', 'seMonitoreo' => 'num', 'seMant' => 'num',
+    'mgeCot' => 'pct', 'adjMensual' => 'num', 'adjOneShot' => 'num', 'mgeAdj' => 'pct', 'chabCuota' => 'num', 'chabCuotas' => 'num', 'chabMge' => 'pct', 'duracion' => 'num',
+    'motivoPerdida' => 'txt', 'competidor' => 'txt', 'linkPricing' => 'txt', 'obs' => 'txt', 'fechaPropuesta' => 'fecha'];
+const PERM_FACTURA_VALE = ['Emitida', 'Pagada'];
+function permFecha($v) { return is_string($v) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]); }
+function permEstado($x) { return permTxt($x, 'status') === '' ? 'abierta' : permTxt($x, 'status'); }
+function permX($x) { return is_object($x) && isset($x->x) && is_object($x->x) ? $x->x : null; }
+function permNum($x, $k) { return isset($x->$k) && (is_int($x->$k) || is_float($x->$k)) ? $x->$k + 0 : 0; }
+// '' si los campos de la planilla tienen el tipo que corresponde; si no, qué está mal
+function permXInvalida($x) {
+    foreach (get_object_vars($x) as $k => $v) {
+        if (!isset(PERM_X[$k])) return "el campo «{$k}» no es de la planilla.";
+        if ($v === '' || $v === null) continue;
+        $t = PERM_X[$k];
+        if ($t === 'txt') { if (!is_string($v) || mb_strlen($v) > 8000) return "el campo «{$k}» no es un texto válido."; }
+        elseif ($t === 'fecha') { if (!permFecha($v)) return "el campo «{$k}» no es una fecha válida."; }
+        elseif (!(is_int($v) || is_float($v)) || $v < 0 || ($t === 'pct' && $v > 1)) return $t === 'pct' ? "el campo «{$k}» debe ser un porcentaje entre 0 y 100." : "el campo «{$k}» debe ser un número positivo.";
+    }
+    return trim(permTxt($x, 'nombre')) === '' ? 'falta «Cliente / oportunidad».' : '';
+}
+// Código que asigna Presale (SSEE) u Oferta (SSFF), al inicio de Observaciones: 'Presale|ABC-123', o '' si no tiene
+function permCodProy($x) {
+    $obs = $x ? permTxt($x, 'obs') : '';
+    if (!preg_match('/^\s*(Presale|Oferta)\s*\((?:SSEE|SSFF)\)\s*:\s*([^|\n]*?)\s*(?:\||\n|$)/iu', $obs, $m) || trim($m[2]) === '') return '';
+    return ucfirst(strtolower($m[1])) . '|' . preg_replace('/\s+/u', ' ', mb_strtoupper(trim($m[2])));
+}
+// Deja en la oportunidad lo que decide el servidor: ID del Excel y marca de carga (no cambian), etapa de la planilla y probabilidad
+function permNormalizaOpp($antes, $x) {
+    $px = permX($x); if (!$px) return;
+    $ax = $antes === null ? null : permX($antes);
+    if ($antes !== null) {
+        if (isset($antes->carga)) $x->carga = $antes->carga; else unset($x->carga);
+        if ($ax && permTxt($ax, 'code') !== '') $px->code = $ax->code; else unset($px->code);
+    } elseif (permTxt($x, 'carga') === '') unset($px->code);
+    $st = permEstado($x); $et = permTxt($x, 'stage');
+    if ($st === 'perdida') { $px->etapa = permTxt($x, 'cierre'); $x->prob = 0; if (permTxt($x, 'lossReason') !== '') $px->motivoPerdida = $x->lossReason; }
+    elseif (isset(PERM_X_ETAPA[$et])) { $px->etapa = $st === 'ganada' ? 'Booking' : PERM_X_ETAPA[$et]; $x->prob = PERM_PROB[$et]; }
+}
+// Mantiene el índice de códigos con lo que se va aceptando en este mismo guardado
+function permCodProyAnotar($ctx, $antes, $x) {
+    $a = permCodProy(permX($antes)); $n = permCodProy(permX($x)); if ($a === $n) return;
+    if ($a !== '' && ($ctx->codProy[$a] ?? '') === permTxt($x, 'id')) unset($ctx->codProy[$a]);
+    if ($n !== '') $ctx->codProy[$n] = permTxt($x, 'id');
+}
 // '' si está bien; si no, qué falta. $antes = null en un alta.
-function permOppIncompleta($antes, $x) {
-    $st = permTxt($x, 'status') === '' ? 'abierta' : permTxt($x, 'status');
-    $stA = $antes === null ? null : (permTxt($antes, 'status') === '' ? 'abierta' : permTxt($antes, 'status'));
-    $et = permTxt($x, 'stage');
-    if ($et !== '' && ($antes === null || $et !== permTxt($antes, 'stage')) && !in_array($et, PERM_ETAPAS, true)) return 'la etapa «' . $et . '» no existe.';
+function permOppIncompleta($antes, $x, $ctx = null) {
+    $st = permEstado($x); $stA = $antes === null ? null : permEstado($antes);
+    $et = permTxt($x, 'stage'); $etA = $antes === null ? null : permTxt($antes, 'stage');
+    $px = permX($x); $ax = $antes === null ? null : permX($antes);
+    if ($ax && !$px) return 'no se pueden quitar los campos de la planilla.';
+    if ($et !== '' && $et !== $etA && !in_array($et, PERM_ETAPAS, true)) return 'la etapa «' . $et . '» no existe.';
+    if ($st !== $stA && !in_array($st, PERM_ESTADOS, true)) return 'el estado «' . $st . '» no existe.';
+    if ($px && json_encode($px) !== json_encode($ax) && ($m = permXInvalida($px)) !== '') return $m;
+    if ($px && $st === 'perdida' && !in_array(permTxt($x, 'cierre'), PERM_CIERRES, true)) return 'para cerrarla sin venta indica si fue «No adjudicado» o «Desierto».';
+    if ($px && $st === 'abierta' && $et === 'adjudicada') return 'para pasar a Booking faltan sus datos.';
+    // Carga inicial: solo el administrador y una vez por persona. Entra como viene en el Excel; lo que falte queda en «Faltan datos».
+    if ($antes === null && permTxt($x, 'carga') !== '') {
+        if (!$ctx || !$ctx->admin) return 'la carga inicial la hace el administrador.';
+        if (isset($ctx->cargados[permTxt($x, 'ownerId')])) return 'a esa persona ya se le hizo la carga inicial.';
+        if ($st === 'ganada' && $et !== 'adjudicada') return 'una oportunidad ganada va en Booking.';
+        return '';
+    }
+    if ($stA === 'ganada' && $st !== 'ganada' && $ctx && isset($ctx->facturadas[permTxt($x, 'id')])) return 'tiene facturas emitidas o pagadas, así que no puede salir de Booking.';
+    // El código del proyecto no se repite. No se dice en cuál está: puede ser de alguien que esta persona no ve.
+    $cod = permCodProy($px);
+    if ($cod !== '' && $cod !== permCodProy($ax) && $ctx && isset($ctx->codProy[$cod]) && $ctx->codProy[$cod] !== permTxt($x, 'id'))
+        return 'el código ' . str_replace('|', ' ', $cod) . ' ya lo usa otra oportunidad.';
+    // Upside es la oferta entregada: exige la fecha (lo que viene del modelo anterior se completa después)
+    if ($px && $st === 'abierta' && $et === 'seguimiento' && ($antes === null || ($ax && $etA === 'oferta')) && !permFecha(permTxt($px, 'fechaPropuesta')))
+        return 'para pasar a Upside falta la fecha en que se envió la propuesta.';
     if ($st === $stA) return '';
-    if (!in_array($st, PERM_ESTADOS, true)) return 'el estado «' . $st . '» no existe.';
     if ($st === 'ganada') {
         if ($et !== 'adjudicada') return 'una oportunidad ganada va en Booking.';
         if (!permFecha(permTxt($x, 'wonAt'))) return 'para pasar a Booking falta la fecha de adjudicación.';
         if (trim(permTxt($x, 'wonDoc')) === '') return 'para pasar a Booking falta el contrato u orden de compra.';
+        if ($px && !(permNum($px, 'adjMensual') + permNum($px, 'adjOneShot') > 0)) return 'para pasar a Booking falta el monto adjudicado.';
     }
     if ($st === 'perdida') {
-        if (trim(permTxt($x, 'lossReason')) === '') return 'para marcarla perdida falta el motivo.';
-        if (mb_strlen(trim(permTxt($x, 'lossComment'))) < 10) return 'para marcarla perdida falta el comentario (qué pasó, al menos 10 caracteres).';
+        if (trim(permTxt($x, 'lossReason')) === '') return 'para cerrarla sin venta falta el motivo.';
+        if (mb_strlen(trim(permTxt($x, 'lossComment'))) < 10) return 'para cerrarla sin venta falta el comentario (qué pasó, al menos 10 caracteres).';
     }
-    if ($st === 'postergada' && !permFecha(permTxt($x, 'nextActionDate'))) return 'para postergarla falta la fecha en que se reactiva.';
     return '';
+}
+// Lo que las reglas de oportunidades miran en los datos completos: personas ya cargadas, Booking facturados y códigos de proyecto
+function permReglasOpp($full, $nuevo, $ctx) {
+    $ctx->cargados = isset($full->cargaInicial) && is_object($full->cargaInicial) ? array_fill_keys(array_map('strval', array_keys(get_object_vars($full->cargaInicial))), 1) : [];
+    $N = []; foreach (permLista($nuevo, 'invoices') as $i) if (is_object($i)) $N[permTxt($i, 'id')] = $i;
+    $ctx->facturadas = [];
+    foreach (permLista($full, 'invoices') as $i) {
+        if (!is_object($i) || !in_array(permTxt($i, 'status'), PERM_FACTURA_VALE, true)) continue;
+        $n = $N[permTxt($i, 'id')] ?? null;   // si en este mismo guardado se anula, ya no cuenta
+        if ($n && permEnAlcance($ctx, permDueno('invoices', $i, permIndice($full))) && !in_array(permTxt($n, 'status'), PERM_FACTURA_VALE, true)) continue;
+        $ctx->facturadas[permTxt($i, 'oppId')] = 1;
+    }
+    $ctx->codProy = [];
+    foreach (permLista($full, 'opps') as $o) if (is_object($o) && ($c = permCodProy(permX($o))) !== '') $ctx->codProy[$c] = permTxt($o, 'id');
+}
+// Registro de cargas iniciales: solo lo agrega el administrador y lo hecho no se cambia ni se borra
+function permCargas($antes, $nuevo, $ctx) {
+    $o = is_object($antes) ? permCopia($antes) : new stdClass();
+    if ($ctx->admin && is_object($nuevo)) foreach (get_object_vars($nuevo) as $id => $v) if (!isset($o->$id) && isset($ctx->dir[$id]) && is_object($v)) { $v->by = $ctx->id; $o->$id = $v; }
+    return get_object_vars($o) ? $o : null;
 }
 
 // ¿Puede ver el historial de este registro (vigente o eliminado)? $datos = sus últimos datos

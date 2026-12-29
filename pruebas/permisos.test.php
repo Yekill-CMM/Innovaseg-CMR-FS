@@ -196,10 +196,8 @@ $ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av && strpos($av[0], 'comentari
 $ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av && strpos($av[0], 'motivo') !== false, 'ni sin motivo');
 [$n, $av] = $guardar('eN1', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->status = 'perdida'; $o->lossReason = 'Precio'; $o->lossComment = 'Competidor ofertó 15% menos'; });
 $ok($etapa($n, 'O_eN1') === 'oferta/perdida' && !$av, 'con motivo y comentario queda perdida');
-[$n, $av] = $guardar('eN1', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->status = 'postergada'; $o->nextActionDate = ''; });
-$ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av, 'postergada sin fecha de reactivación no se guarda');
 [$n, $av] = $guardar('eN1', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->status = 'postergada'; $o->nextActionDate = '2027-03-01'; });
-$ok($etapa($n, 'O_eN1') === 'oferta/postergada' && !$av, 'con fecha sí');
+$ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av, '«Postergada» ya no existe: no se guarda');
 [$n, $av] = $guardar('g1', function ($v) { $v->opps[] = (object) ['id' => 'Onueva', 'name' => 'Ganada de entrada', 'ownerId' => 'eN1', 'stage' => 'adjudicada', 'status' => 'ganada']; });
 $ok(!$por($n->opps, 'Onueva') && $av, 'tampoco se crea una oportunidad ya ganada sin sus datos');
 [$n, $av] = $guardar('ad', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->stage = 'adjudicada'; $o->status = 'ganada'; });
