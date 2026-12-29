@@ -1,0 +1,76 @@
+# CRM FS - publica main en crm.innovaseg.cl por FTPS cada vez que cambia el programa.
+# Antes de subir corre todas las pruebas: si una falla, no se publica nada.
+# Nunca borra archivos en el servidor ni toca crm-fs-privado/app/datos (cuentas, base,
+# respaldos). config.php y la base vacía se suben solo si el servidor no los tiene.
+# Secretos del repositorio (Settings > Secrets and variables > Actions):
+#   FTP_SERVIDOR            nombre del servidor FTP (el del certificado, p. ej. solu29.tuwebdns.net)
+#   FTP_USUARIO_PUBLICO     cuenta FTP con carpeta public_html/crm.innovaseg.cl
+#   FTP_CLAVE_PUBLICO
+#   FTP_USUARIO_PRIVADO     cuenta FTP con carpeta crm-fs-privado
+#   FTP_CLAVE_PRIVADO
+name: Publicar en cPanel
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'cpanel/**', 'herramientas/**', 'config/**', '.github/workflows/desplegar-cpanel.yml']
+  workflow_dispatch:
+concurrency: { group: desplegar-cpanel, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: ¿Están los secretos?
+        id: sec
+        env:
+          S: ${{ secrets.FTP_SERVIDOR }}
+          A: ${{ secrets.FTP_USUARIO_PUBLICO }}
+          B: ${{ secrets.FTP_USUARIO_PRIVADO }}
+        run: |
+          if [ -z "$S" ] || [ -z "$A" ] || [ -z "$B" ]; then
+            echo "::notice::Faltan los secretos FTP del repositorio; no se publica nada."
+            echo "listo=no" >> "$GITHUB_OUTPUT"
+          else echo "listo=si" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.sec.outputs.listo == 'si'
+        with: { node-version: 20 }
+      - name: Pruebas
+        if: steps.sec.outputs.listo == 'si'
+        run: |
+          php -v | head -1
+          php -m | grep -qi pdo_sqlite
+          cd pruebas && npm ci --no-audit --no-fund && npm test
+      - name: Armar los archivos
+        if: steps.sec.outputs.listo == 'si'
+        run: |
+          S="$RUNNER_TEMP/s"; mkdir -p "$S"
+          php herramientas/empaquetar-cpanel.php --instalar-en="$S" --publico=publico
+          # Lo que nunca se pisa: config.php y la base vacía van aparte (solo si faltan)
+          mkdir -p "$RUNNER_TEMP/si-falta/app" "$RUNNER_TEMP/base/app/datos"
+          mv "$S/crm-fs-privado/app/config.php" "$RUNNER_TEMP/si-falta/app/"
+          mv "$S/crm-fs-privado/app/datos/crm.json.php" "$RUNNER_TEMP/base/app/datos/"
+          find "$S/crm-fs-privado/app/datos" -type f ! -name .htaccess -print -delete
+          find "$S" -type f | sort
+      - name: Subir carpeta pública
+        if: steps.sec.outputs.listo == 'si'
+        env:
+          FTP_USUARIO: ${{ secrets.FTP_USUARIO_PUBLICO }}
+          FTP_CLAVE: ${{ secrets.FTP_CLAVE_PUBLICO }}
+        run: herramientas/subir-ftp.sh "$RUNNER_TEMP/s/publico" "${{ secrets.FTP_SERVIDOR }}"
+      - name: Subir carpeta privada
+        if: steps.sec.outputs.listo == 'si'
+        env:
+          FTP_USUARIO: ${{ secrets.FTP_USUARIO_PRIVADO }}
+          FTP_CLAVE: ${{ secrets.FTP_CLAVE_PRIVADO }}
+          SRV: ${{ secrets.FTP_SERVIDOR }}
+        run: |
+          herramientas/subir-ftp.sh "$RUNNER_TEMP/s/crm-fs-privado" "$SRV"
+          herramientas/subir-ftp.sh "$RUNNER_TEMP/si-falta" "$SRV" --solo-si-falta
+          # Base vacía solo en un servidor sin datos (ni crm.json.php ni crm.db)
+          export FTP_USUARIO FTP_CLAVE
+          N=$(mktemp); printf 'machine %s login %s password %s\n' "${SRV%%:*}" "$FTP_USUARIO" "$FTP_CLAVE" > "$N"
+          if curl -s --ssl-reqd --netrc-file "$N" --head "ftp://$SRV/app/datos/crm.db" >/dev/null 2>&1; then echo "El servidor ya tiene datos (crm.db): no se sube la base vacía."
+          else herramientas/subir-ftp.sh "$RUNNER_TEMP/base" "$SRV" --solo-si-falta; fi
+          rm -f "$N"

@@ -98,6 +98,7 @@ ejemplo (su `seed()` devuelve una base vacía) y, mientras no exista ninguna cue
 ingreso crea al administrador con el usuario y la clave que se escriban (el puente lo hace y
 luego cierra esa puerta).
 
-Para actualizar el servidor, lo recomendado es «Git Version Control» de cPanel: trae `main`
-y `.cpanel.yml` despliega con `--instalar-en`, sin tocar `datos/` ni un `config.php` existente
-(pasos en `docs/subir-a-cpanel.md`, punto 9).
+Para actualizar el servidor: `.github/workflows/desplegar-cpanel.yml` corre las pruebas y
+publica `main` por FTPS con `herramientas/subir-ftp.sh` (dos cuentas FTP, una por carpeta),
+sin borrar nada ni tocar `datos/`; `config.php` y la base vacía solo si faltan. Si el hosting
+tiene «Git Version Control», `.cpanel.yml` hace lo mismo. Pasos en `docs/subir-a-cpanel.md`, punto 9.

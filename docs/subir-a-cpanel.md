@@ -149,11 +149,43 @@ respaldos de cPanel (Respaldo / JetBackup).
 
 9. ACTUALIZAR A UNA VERSIÓN NUEVA
 ---------------------------------
-Recomendado: desde GitHub, con «Git Version Control» de cPanel. Se configura
-una vez y después cada actualización son dos clics. Nunca toca
-crm-fs-privado/app/datos (cuentas, base, respaldos) ni tu config.php.
+Recomendado: automático desde GitHub. Cada vez que main cambia, GitHub corre
+todas las pruebas y, si pasan, sube el programa por FTPS (FTP cifrado). Nunca
+borra nada en el servidor ni toca crm-fs-privado/app/datos (cuentas, base,
+respaldos); config.php y la base vacía se suben solo si el servidor no los
+tiene. También se puede lanzar a mano: GitHub > Actions > «Publicar en
+cPanel» > Run workflow.
 
-Configurarlo (una sola vez):
+Configurarlo (una sola vez, sin Terminal):
+1. cPanel > Cuentas de FTP > Agregar cuenta FTP, dos veces:
+     a) Inicio de sesión: crm-publico   Directorio: public_html/crm.innovaseg.cl
+     b) Inicio de sesión: crm-privado   Directorio: crm-fs-privado
+   Clave: usa el generador de cPanel. Cuota: ilimitada. Cada cuenta solo ve
+   su carpeta: ninguna llega al resto del sitio, al correo ni a las otras
+   páginas. cPanel les agrega «@innovaseg.cl» al usuario: ese nombre completo
+   es el que va en GitHub.
+2. Nombre del servidor FTP: en «Cuentas de FTP», junto a la cuenta,
+   «Configurar cliente FTP» muestra el servidor. Usa el nombre del equipo del
+   hosting (por ejemplo solu29.tuwebdns.net), que es el que tiene el
+   certificado; con ftp.innovaseg.cl la conexión cifrada puede fallar.
+3. En GitHub: repositorio > Settings > Secrets and variables > Actions >
+   New repository secret. Crea estos cinco (las claves se pegan solo ahí,
+   nunca en un chat ni en un archivo):
+     FTP_SERVIDOR           el del paso 2
+     FTP_USUARIO_PUBLICO    crm-publico@innovaseg.cl
+     FTP_CLAVE_PUBLICO      su clave
+     FTP_USUARIO_PRIVADO    crm-privado@innovaseg.cl
+     FTP_CLAVE_PRIVADO      su clave
+4. GitHub > Actions > «Publicar en cPanel» > Run workflow. Al terminar en
+   verde, el programa quedó en el servidor; en un servidor vacío sigue con el
+   punto 5 (primer acceso).
+Si alguna vez quieres cortar el acceso, borra las cuentas FTP en cPanel: el
+despliegue simplemente deja de funcionar.
+
+Alternativa si tu cPanel tiene «Git Version Control» (este hosting no la tiene):
+el archivo .cpanel.yml del repositorio despliega lo mismo desde cPanel.
+
+Configurar Git Version Control (una sola vez):
 1. Acceso al repositorio privado. Elige una:
    a) Clave SSH (más ordenada, pide la Terminal una vez):
         ssh-keygen -t ed25519 -f ~/.ssh/crm-fs -N ""
