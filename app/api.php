@@ -1,28 +1,35 @@
 <?php
 /* =========================================================================
-   CRM Comercial - API de guardado en el servidor
-   - GET  api.php?accion=leer  → datos completos {rev, savedAt, data}
-   - GET  api.php?accion=rev   → solo la revisión actual {rev, savedAt}
-   - POST api.php              → guarda {baseRev, data}; responde {rev}
-   - POST api.php?accion=ajustes → guarda {ajustes} (parámetros de configuración)
-   - GET  api.php?accion=agente → resumen compacto para un agente automático:
-     oportunidades abiertas con sus alertas y últimas notas, prospectos abiertos,
-     ofertas vigentes, tareas pendientes y empresas con sus contactos.
-   - POST api.php?accion=agente-escribir → cambios acotados del agente
-     {ops:[...]} (ver aplicarAgente): seguimiento, y altas de empresas, contactos
-     y prospectos. Las oportunidades solo llegan desde el funnel; el agente no
-     las crea ni cambia sus datos comerciales. Cada cambio queda en la auditoría
-     marcado «(Joan)» y las notas empiezan con «Joan:».
-   Clave del agente (opcional): CRM_CLAVE_AGENTE en config.php. Con ella se
-   puede leer y usar agente-escribir; nunca reemplazar los datos completos.
-     Si baseRev no coincide con la revisión del servidor (otro dispositivo
-     guardó antes), responde 409 con los datos actuales y no escribe nada.
-   Cada petición debe traer la clave de config.php en la cabecera X-CRM-Clave.
-   Los datos se guardan en datos/crm.json.php, con un respaldo por hora en
-   datos/historial (se conservan los últimos 72). Los parámetros de
-   configuración van aparte, en datos/ajustes.json.php: no cambian al
-   actualizar index.html ni al restaurar un respaldo. leer y rev los
-   devuelven en el campo "ajustes".
+   CRM FS - API del servidor (multiusuario)
+   Cuentas y sesión (cuentas.php):
+   - POST ?accion=entrar         ingreso en pasos: usuario y clave, clave propia si la actual es
+                                 temporal, segundo factor (código de 6 dígitos). Deja la cookie de sesión.
+   - POST ?accion=salir          cierra la sesión
+   - GET  ?accion=sesion         quién es la persona de la sesión
+   - POST ?accion=cambiar-clave  {actual, nueva}
+   - GET/POST ?accion=usuarios   administración de cuentas y traspaso de cartera (solo administrador)
+   Datos (siempre con los permisos de la persona: permisos.php):
+   - GET  ?accion=leer           lo que la persona puede ver {rev, savedAt, data, yo, usuarios}
+   - GET  ?accion=rev            solo la revisión actual {rev, savedAt}
+   - POST {baseRev, cambios}     guardado registro por registro (guardado.php): solo lo que cambió, con la
+                                 versión que tenía la pantalla de cada registro. Lo que nadie más tocó se aplica;
+                                 si otra persona cambió otros campos del mismo registro, se juntan; si cambió los
+                                 mismos, queda la del servidor y vuelve en {conflictos}. Después pasa por los
+                                 permisos de siempre. Responde {rev, registros, doc} con la versión final de lo
+                                 que tocó, o {rev, data} con la vista completa si otra persona guardó entremedio,
+                                 hubo conflictos o avisos. Las oportunidades nuevas reciben su código OP aquí.
+   - POST {baseRev, data}        copia completa (iniciar, restaurar o subir cambios hechos sin conexión): se
+                                 compara con lo que la persona veía y cada alta, cambio y baja se revisa antes
+                                 de aplicarla. Si baseRev no coincide con la revisión del servidor responde 409
+                                 con la vista actual y no escribe nada. Responde {rev, data} (y {avisos}).
+   - POST ?accion=ajustes        guarda {ajustes} (parámetros de configuración; solo administrador)
+   - GET  ?accion=historial | eliminados, POST ?accion=restaurar: dentro del alcance de la persona
+   - GET  ?accion=agente, POST ?accion=agente-escribir: para un programa con la clave del agente
+     (CRM_CLAVE_AGENTE), que actúa con los permisos de la cuenta CRM_AGENTE_USUARIO.
+   Toda petición de la pantalla trae la cabecera X-CRM: 1 y la cookie de sesión (HttpOnly, SameSite=Strict).
+   Los datos se guardan en la base SQLite datos/crm.db, con la copia JSON de siempre en
+   datos/crm.json.php y respaldos en datos/historial. Las cuentas van en datos/cuentas.db. Los
+   parámetros de configuración van aparte, en datos/ajustes.json.php.
    ========================================================================= */
 
 header('Content-Type: application/json; charset=utf-8');
@@ -84,6 +91,38 @@ function leerAjustes($archivo, $cabecera) {
 
 // Resumen para el agente: lo mínimo para revisar el día sin leer todo el CRM
 // Correo del contacto para el resumen del agente (Joan lo usa para armar invitaciones de Outlook)
+// Planilla de Oportunidades 2027: columnas calculadas que Joan necesita, con las mismas fórmulas de la planilla
+// y de calc27 en index.html (probabilidad, facturación mensual, valor anual, meses 2027, aporte 2027, ponderado,
+// aporte adjudicado y «Faltan datos»). pruebas/modelo2027.test.js compara las dos.
+function x27Calc($x) {
+    $x = (array) $x; $n = function ($k) use ($x) { return isset($x[$k]) && $x[$k] !== '' && is_numeric($x[$k]) ? (float) $x[$k] : 0.0; };
+    $esFecha = function ($k) use ($x) { return isset($x[$k]) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $x[$k]); };
+    $v = function ($k) use ($x) { return isset($x[$k]) ? (string) $x[$k] : ''; };
+    $probs = ['Pipeline' => 0.1, 'Upside' => 0.3, 'Forecast' => 0.7, 'Adjudicado' => 0.9, 'Booking' => 1, 'No adjudicado' => 0, 'Desierto' => 0];
+    $et = $v('etapa'); $prob = $et === '' ? '' : (isset($probs[$et]) ? $probs[$et] : 0);
+    $W = 0.0; foreach (['sf', 'siGuardias', 'siProyecto', 'siMonitoreo', 'siMant', 'seProyecto', 'seMonitoreo', 'seMant'] as $k) $W += $n($k);
+    $X = $W * 12 + $n('seOneShot');
+    $impl = $esFecha('mesImpl'); $anio = $impl ? (int) substr($v('mesImpl'), 0, 4) : 0; $mes = $impl ? (int) substr($v('mesImpl'), 5, 2) : 0;
+    $impl27 = $impl && $anio === 2027 ? 1 : 0;
+    $Y = !$impl ? 0 : ($anio < 2027 ? 12 : ($anio > 2027 ? 0 : 13 - $mes));
+    $Z = $W * $Y + $n('seOneShot') * $impl27;
+    $AH = $n('adjMensual') * $Y + $n('adjOneShot') * $impl27;
+    $faltan = [];
+    if ($v('nombre') !== '') {
+        $abiertaOk = in_array($et, ['Pipeline', 'Upside', 'Forecast', 'Adjudicado', 'Booking'], true); $cot = in_array($et, ['Upside', 'Forecast', 'Adjudicado', 'Booking'], true); $adj = in_array($et, ['Adjudicado', 'Booking'], true);
+        if ($et === '') $faltan[] = 'Etapa';
+        if ($abiertaOk && !$impl) $faltan[] = 'Mes implementación';
+        if ($cot && !$esFecha('mesCierre')) $faltan[] = 'Mes cierre';
+        if ($impl && $esFecha('mesCierre') && substr($v('mesImpl'), 0, 10) < substr($v('mesCierre'), 0, 7) . '-01') $faltan[] = 'Implementación antes del cierre';
+        if ($adj && $n('adjMensual') + $n('adjOneShot') == 0) $faltan[] = 'Monto adj.';
+        if ($adj && !(isset($x['mgeAdj']) && $x['mgeAdj'] !== '' && is_numeric($x['mgeAdj']))) $faltan[] = 'MgE adj.';
+        if ($adj && $v('origen') === '') $faltan[] = 'Origen';
+        if (($et === 'No adjudicado' || $et === 'Desierto') && $v('motivoPerdida') === '') $faltan[] = 'Motivo pérdida';
+        if ($cot && $v('linkPricing') === '') $faltan[] = 'Link pricing';
+        if ($cot && !$esFecha('fechaPropuesta')) $faltan[] = 'Fecha propuesta';
+    }
+    return ['prob' => $prob, 'W' => $W, 'X' => $X, 'Y' => $Y, 'Z' => $Z, 'AC' => $prob === '' ? 0 : $Z * $prob, 'AH' => $AH, 'AW' => implode(' ', $faltan)];
+}
 function mailDe($k) { return !empty($k->email) ? ' <' . $k->email . '>' : ''; }
 
 function resumenAgente($actual, $ajustes) {
@@ -95,7 +134,7 @@ function resumenAgente($actual, $ajustes) {
     if ($ajustes) $cfg = array_replace_recursive($cfg ?: [], json_decode(json_encode($ajustes), true));
     // Política comercial: la oportunidad es una oferta con código CM. 'ingenieria' (En Desarrollo) ya no se usa y se informa como Pipeline.
     $etapas = ['identificada' => 'Identificada', 'calificada' => 'Calificada', 'levantamiento' => 'Levantamiento', 'ingenieria' => 'Pipeline (oferta en desarrollo)',
-               'oferta' => 'Pipeline (oferta en desarrollo)', 'seguimiento' => 'Upside (oferta entregada)', 'negociacion' => 'Forecast (adjudicada verbalmente)', 'adjudicada' => 'Booking (cerrada con contrato)'];
+               'oferta' => 'Pipeline (identificada, sin cotizar)', 'seguimiento' => 'Upside (cotizada, con posibilidad real)', 'negociacion' => 'Forecast (comprometida para el período)', 'adjudicado' => 'Adjudicado (falta formalizar)', 'adjudicada' => 'Booking (cerrada con contrato)'];
     $empresas = []; foreach ((array) $d->companies as $c) $empresas[$c->id] = $c->tradeName ?: $c->legalName;
     $contactos = []; foreach ((array) $d->contacts as $k) $contactos[$k->id] = $k;
     $opps = []; foreach ((array) $d->opps as $o) $opps[$o->id] = $o;
@@ -111,9 +150,21 @@ function resumenAgente($actual, $ajustes) {
     $sinAct0 = isset($cfg['oppNoAct']) ? $cfg['oppNoAct'] : ['warn' => 10, 'risk' => 20];
     $estancada0 = isset($cfg['stalledDays']) ? $cfg['stalledDays'] : 30;
     $sinAct = $sinAct0;
-    // Valor de la oportunidad: «Proyección» del Excel; si no viene, único + mensual × plazo
-    $valor = function ($o) { return !empty($o->fx->proj) && (float) $o->fx->proj > 0 ? (float) $o->fx->proj : (float) $o->oneTime + (float) $o->monthly * (float) $o->term; };
-    // En una oportunidad solo se mira el estatus (Excel) y se gestionan tareas: su próxima acción es su próxima tarea pendiente
+    // Valor de la oportunidad: las abiertas, su «Aporte facturación 2027»; las antiguas que aún no pasan a la planilla, único + mensual × plazo
+    $valor = function ($o) { if (!empty($o->x)) return x27Calc($o->x)['Z']; return (float) ($o->oneTime ?? 0) + (float) ($o->monthly ?? 0) * (float) ($o->term ?? 0); };
+    // Campos de la planilla 2027 que sirven al agente, con lo calculado
+    $x27 = function ($o) {
+        if (empty($o->x)) return null; $x = $o->x; $c = x27Calc($x); $g = function ($k) use ($x) { return isset($x->$k) ? $x->$k : ''; };
+        return ['id_excel' => $g('code') !== '' ? $g('code') : null, 'etapa' => $g('etapa'), 'vertical' => $g('vertical'), 'kam' => $g('kam'), 'tipo_venta' => $g('tipoVenta'), 'origen' => $g('origen'),
+            'mes_cierre' => substr((string) $g('mesCierre'), 0, 7), 'mes_implementacion' => substr((string) $g('mesImpl'), 0, 7), 'fecha_propuesta' => $g('fechaPropuesta'),
+            'mensual_recurrente' => $c['W'], 'one_shot' => (float) ($g('seOneShot') ?: 0), 'valor_anual' => $c['X'], 'meses_2027' => $c['Y'], 'aporte_2027' => $c['Z'], 'ponderado' => $c['AC'],
+            'adjudicado_mensual' => (float) ($g('adjMensual') ?: 0), 'adjudicado_one_shot' => (float) ($g('adjOneShot') ?: 0), 'aporte_adjudicado_2027' => $c['AH'], 'faltan_datos' => $c['AW']];
+    };
+    // Tipo de negocio según las líneas con monto (igual que tipoDeX en index.html): define los plazos
+    $tipoX = function ($x) { $h = function ($ks) use ($x) { foreach ($ks as $k) if (isset($x->$k) && is_numeric($x->$k) && $x->$k > 0) return true; return false; };
+        $f = $h(['sf']); $e = $h(['seProyecto', 'seMonitoreo', 'seMant']); $os = $h(['seOneShot']);
+        return $h(['siGuardias', 'siProyecto', 'siMonitoreo', 'siMant']) || ($f && ($e || $os)) ? 'Seg. Integral' : ($f ? 'Seg. Física' : ($e ? 'Seg. Electrónica' : ($os ? 'One Shot' : ''))); };
+    // Sobre una oportunidad el agente solo gestiona tareas: su próxima acción es su próxima tarea pendiente
     $tareasOpp = [];
     foreach ((array) (isset($d->tasks) ? $d->tasks : []) as $t) if ($t->entityType === 'opp' && in_array($t->status, ['Pendiente', 'En curso'], true)) $tareasOpp[$t->entityId][] = $t;
     foreach ($tareasOpp as &$lt) usort($lt, function ($x, $y) { return strcmp($x->due, $y->due); }); unset($lt);
@@ -126,9 +177,12 @@ function resumenAgente($actual, $ajustes) {
         if (!empty($o->fx->ult) && $o->fx->ult <= $hoy && (!$ultima || $o->fx->ult > $ultima)) $ultima = $o->fx->ult;
         foreach ((array) (isset($d->tasks) ? $d->tasks : []) as $t) if ($t->entityType === 'opp' && $t->entityId === $o->id && $t->status === 'Completada' && !empty($t->completedAt) && $t->completedAt <= $hoy && (!$ultima || $t->completedAt > $ultima)) $ultima = $t->completedAt;
         if (!$ultima && !empty($o->fx->pres)) $ultima = $o->fx->pres;
-        $sa = $dias($ultima ?: $o->createdAt); $de = $dias($o->stageEnteredAt);
+        // Lo que entró en la carga inicial cuenta desde ese día
+        $ini = !empty($o->carga) ? $o->carga : null;
+        $sa = $dias($ini && $ini > (string) $ultima ? $ini : ($ultima ?: $o->createdAt)); $de = $dias($o->stageEnteredAt);
         // Plazos por tipo de negocio (Configuración > Plazos por tipo); lo no definido toma los generales
-        $pl = (!empty($o->fx->tipo) && isset($cfg['plazos'][$o->fx->tipo]) && is_array($cfg['plazos'][$o->fx->tipo])) ? $cfg['plazos'][$o->fx->tipo] : [];
+        $tipo = !empty($o->x) ? $tipoX($o->x) : (!empty($o->tipo) ? $o->tipo : (!empty($o->fx->tipo) ? $o->fx->tipo : ''));   // sale de los servicios con monto
+        $pl = ($tipo !== '' && isset($cfg['plazos'][$tipo]) && is_array($cfg['plazos'][$tipo])) ? $cfg['plazos'][$tipo] : [];
         $sinAct = ['warn' => !empty($pl['warn']) ? $pl['warn'] : $sinAct0['warn'], 'risk' => !empty($pl['risk']) ? $pl['risk'] : $sinAct0['risk']];
         $estancada = !empty($pl['stalled']) ? $pl['stalled'] : $estancada0;
         $alertas = [];
@@ -138,32 +192,34 @@ function resumenAgente($actual, $ajustes) {
         $pt = isset($tareasOpp[$o->id]) ? $tareasOpp[$o->id][0] : null;
         if (!$pt) $alertas[] = 'sin tarea pendiente';
         elseif ($pt->due < $hoy) $alertas[] = 'tarea vencida';
+        if (!empty($o->x)) { $fd = x27Calc($o->x)['AW']; if ($fd !== '') $alertas[] = 'faltan datos: ' . $fd; }
         if (!empty($o->fx->ausente)) $alertas[] = 'no vino en el funnel desde ' . $o->fx->ausente . ' (confirmar con Gerencia si sigue vigente)';
         $abiertas[] = [
-            'codigo' => $o->code, 'en_excel' => !empty($o->fx), 'nombre' => $o->name, 'titulo_funnel' => isset($o->fx->title) ? $o->fx->title : null, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
-            'etapa' => isset($etapas[$o->stage]) ? $etapas[$o->stage] : $o->stage, 'probabilidad' => $o->prob, 'moneda' => $o->currency,
-            'tipo_negocio' => isset($o->fx->tipo) ? $o->fx->tipo : null, 'valor_unico' => $o->oneTime, 'mensual' => $o->monthly, 'plazo_meses' => $o->term,
+            'codigo' => $o->code, 'excel_2027' => $x27($o), 'en_excel' => !empty($o->fx), 'en_funnel' => !empty($o->fx) || !empty($o->crm), 'nombre' => $o->name, 'titulo_funnel' => isset($o->fx->title) ? $o->fx->title : null, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
+            'etapa' => isset($etapas[$o->stage]) ? $etapas[$o->stage] : $o->stage, 'probabilidad' => $o->prob, 'moneda' => !empty($o->currency) ? $o->currency : 'CLP',
+            'tipo_negocio' => $tipo !== '' ? $tipo : null, 'valor_unico' => !empty($o->x) ? (float) (($o->x->seOneShot ?? 0) ?: 0) : ($o->oneTime ?? 0), 'mensual' => !empty($o->x) ? x27Calc($o->x)['W'] : ($o->monthly ?? 0), 'plazo_meses' => !empty($o->x) ? ($o->x->duracion ?? '') : ($o->term ?? 0),
             'valor_total' => $valor($o), 'plazo_sin_gestion' => $sinAct['warn'],
-            'fecha_cierre' => $o->closeDate, 'proxima_tarea' => $pt ? $pt->title : null, 'fecha_proxima_tarea' => $pt ? $pt->due : null,
+            'fecha_cierre' => $o->closeDate ?? '', 'proxima_tarea' => $pt ? $pt->title : null, 'fecha_proxima_tarea' => $pt ? $pt->due : null,
             'dias_en_etapa' => $de, 'ultima_actividad' => $ultima, 'dias_sin_actividad' => $sa, 'alertas' => $alertas,
             'servicios' => isset($o->services) ? $o->services : [],
             'contactos' => array_values(array_filter(array_map(function ($id) use ($contactos) { if (!isset($contactos[$id])) return null; $k = $contactos[$id];
                 return trim($k->firstName . ' ' . $k->lastName) . ($k->position ? ', ' . $k->position : '') . ' (' . $k->decisionRole . ')' . mailDe($k); }, isset($o->contactIds) ? $o->contactIds : []))),
-            'ultimas_notas' => array_map(function ($a) use ($corta) { return ['fecha' => $a->date, 'tipo' => $a->type, 'detalle' => $corta($a->desc), 'resultado' => $corta($a->result)]; }, array_slice($lista, 0, 3)),
+            'ultimas_notas' => array_map(function ($a) use ($corta) { return ['id' => isset($a->id) ? $a->id : null, 'fecha' => $a->date, 'tipo' => $a->type, 'detalle' => $corta($a->desc), 'resultado' => $corta($a->result),
+                'proxima_accion' => isset($a->nextAction) ? $a->nextAction : '', 'fecha_proxima_accion' => isset($a->nextActionDate) ? $a->nextActionDate : '']; }, array_slice($lista, 0, 3)),
         ];
     }
     usort($abiertas, function ($x, $y) { return $y['valor_total'] <=> $x['valor_total']; });
     // Ofertas vigentes = oportunidades en Upside (oferta entregada). La oportunidad es la oferta; el módulo OF anterior
-    // queda solo como historial en la pantalla. Días sin seguimiento: desde la entrega (Fecha presentación del funnel o
+    // queda solo como historial en la pantalla. Días sin seguimiento: desde la entrega (Fecha propuesta enviada o
     // ingreso a Upside) o desde la última gestión posterior.
     $ofertas = [];
     foreach ($opps as $o) {
         if ($o->status !== 'abierta' || $o->stage !== 'seguimiento') continue;
-        $ent = !empty($o->fx->pres) ? $o->fx->pres : (isset($o->stageEnteredAt) ? $o->stageEnteredAt : null);
-        $ref = $ent;
+        $ent = !empty($o->x->fechaPropuesta) ? $o->x->fechaPropuesta : (!empty($o->fx->pres) ? $o->fx->pres : (isset($o->stageEnteredAt) ? $o->stageEnteredAt : null));
+        $ref = !empty($o->carga) && $o->carga > $ent ? $o->carga : $ent;
         foreach (isset($acts[$o->id]) ? $acts[$o->id] : [] as $a) if ($a->date > $ref) $ref = $a->date;
         if (!empty($o->fx->ult) && $o->fx->ult <= $hoy && $o->fx->ult > $ref) $ref = $o->fx->ult;
-        $ofertas[] = ['codigo' => $o->code, 'estado' => 'Upside (oferta entregada)', 'oportunidad' => $o->name, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
+        $ofertas[] = ['codigo' => $o->code, 'estado' => 'Upside (cotizada, con posibilidad real)', 'oportunidad' => $o->name, 'empresa' => isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : '',
             'entregada' => $ent, 'dias_sin_seguimiento' => $ref ? $dias($ref) : null, 'valor_total' => $valor($o)];
     }
     // Prospectos abiertos (los que no pasaron a oportunidad ni se descartaron)
@@ -193,7 +249,8 @@ function resumenAgente($actual, $ajustes) {
             'operacion' => operacionDe(isset($empObjL[$l->companyId]) ? $empObjL[$l->companyId] : null, isset($l->siteId) ? $l->siteId : ''),
             'proxima_accion' => isset($l->nextAction) ? $l->nextAction : '', 'fecha_proxima_accion' => isset($l->nextActionDate) ? $l->nextActionDate : '',
             'dias_sin_actividad' => $sa, 'alertas' => $alertas,
-            'ultimas_notas' => array_map(function ($a) use ($corta) { return ['fecha' => $a->date, 'tipo' => $a->type, 'detalle' => $corta($a->desc, 160)]; }, array_slice($lista, 0, 2))];
+            'ultimas_notas' => array_map(function ($a) use ($corta) { return ['id' => isset($a->id) ? $a->id : null, 'fecha' => $a->date, 'tipo' => $a->type, 'detalle' => $corta($a->desc, 160), 'resultado' => $corta(isset($a->result) ? $a->result : '', 160),
+                'proxima_accion' => isset($a->nextAction) ? $a->nextAction : '', 'fecha_proxima_accion' => isset($a->nextActionDate) ? $a->nextActionDate : '']; }, array_slice($lista, 0, 2))];
     }
     // Empresas de planes activos que esperan un contacto efectivo para pasar a prospecto
     $empObj = []; foreach ((array) $d->companies as $c) $empObj[$c->id] = $c;
@@ -237,7 +294,7 @@ function resumenAgente($actual, $ajustes) {
     usort($tareas, function ($x, $y) { return strcmp($x['vence'], $y['vence']); });
     return [
         'hoy' => $hoy, 'guardado' => $actual->savedAt, 'parametros' => $cfg,
-        'totales' => ['abiertas' => count($abiertas), 'pipeline' => array_sum(array_column(array_filter($abiertas, function ($o) { return $o['en_excel']; }), 'valor_total')),
+        'totales' => ['abiertas' => count($abiertas), 'pipeline' => array_sum(array_column(array_filter($abiertas, function ($o) { return $o['en_funnel']; }), 'valor_total')),
                       'sin_tarea_pendiente' => count(array_filter($abiertas, function ($o) { return in_array('sin tarea pendiente', $o['alertas'], true); })),
                       'prospectos_abiertos' => count($prospectos)],
         'oportunidades_abiertas' => $abiertas, 'prospectos_abiertos' => $prospectos, 'empresas_buscar_contacto' => $buscar, 'planes' => $planes, 'ofertas_vigentes' => $ofertas, 'tareas_pendientes' => $tareas,
@@ -251,7 +308,7 @@ function resumenAgente($actual, $ajustes) {
 
 
 $ETAPAS_CRM = ['identificada' => ['Identificada', 10], 'calificada' => ['Calificada', 20], 'levantamiento' => ['Levantamiento', 30],
-    'oferta' => ['Pipeline', 50], 'seguimiento' => ['Upside', 60], 'negociacion' => ['Forecast', 80]];
+    'oferta' => ['Pipeline', 10], 'seguimiento' => ['Upside', 30], 'negociacion' => ['Forecast', 70], 'adjudicado' => ['Adjudicado', 90]];
 $SERVICIOS_CRM = ['Guardias', 'Supervisión', 'CCTV', 'Control de acceso', 'Intrusión / alarmas', 'Protección perimetral', 'Analítica de video', 'LPR', 'Radares',
     'Monitoreo remoto 24/7', 'SOC', 'Comunicaciones', 'Integración de sistemas', 'Mantenimiento preventivo', 'Mantenimiento correctivo', 'Ingeniería / proyectos'];
 $INDUSTRIAS_CRM = ['Energía', 'Minería', 'Industria', 'Logística', 'Centros de distribución', 'Data Centers', 'Puertos', 'Retail', 'Salud', 'Educación', 'Construcción',
@@ -276,9 +333,14 @@ function etapaId($v, $ETAPAS) {
                       descripcion, [resultado], [fecha], [proxima_accion, fecha_proxima_accion]
                       (la próxima acción actualiza la oportunidad o el prospecto; no aplica a empresas)
    - proxima_accion:  oportunidad | prospecto, accion, fecha (en una oportunidad se registra como tarea: sobre las
-                      oportunidades solo se gestionan tareas; el estatus viene del Excel)
+                      oportunidades solo se gestionan tareas; la etapa la mueve la persona en la pantalla)
    - tarea:           titulo, vence (AAAA-MM-DD), [prioridad Alta|Media|Baja], [oportunidad | prospecto]
    - completar_tarea: tarea (id de la tarea, viene en el resumen)
+   - actualizar_actividad: actividad (id, viene en «ultimas_notas» del resumen) y cualquiera de: resultado,
+                      proxima_accion + fecha_proxima_accion. Para cuando el cliente demora la respuesta: actualiza la
+                      actividad existente (guarda lo anterior en su historial) y corre su tarea de seguimiento, que
+                      conserva su responsable; en un prospecto también actualiza su próxima acción. No cambia tipo,
+                      fecha ni descripción. Mismos permisos que la pantalla (ver permEditaActividad en permisos.php).
    Altas (solo crea; no edita empresas ni contactos existentes):
    - empresa:         nombre, [industria], [ciudad], [region], [sitio_web], [potencial Alto|Medio|Bajo], [notas]
    - contacto:        empresa (existente), nombre, [cargo], [email], [telefono], [linkedin], [operacion], [rol], [notas]
@@ -308,7 +370,7 @@ function etapaId($v, $ETAPAS) {
                       todas las verticales; la vertical se usa para la empresa si se crea); si el plan
                       no existe lo crea en Borrador (el guion se completa al abrir el CRM). Si la empresa ya
                       está en el plan, no hace nada. No crea prospectos ni tareas: eso ocurre al activar el plan.
-   Las oportunidades vienen del funnel oficial de First Security: el agente no las crea
+   Las oportunidades se crean y gestionan en la pantalla del CRM (con su código OP): el agente no las crea
    ni cambia su nombre, etapa, probabilidad, montos o fecha de cierre.
    Todo o nada: si una op es inválida no se guarda ninguna. */
 // Asigna código PR-AAAA-NNNN a los prospectos que aún no lo tienen (misma regla que index.html, versión 4 de datos)
@@ -433,7 +495,7 @@ function aplicarAgente($d, $ops) {
     };
     $etapaProspecto = function ($v, $n) use ($ETAPAS_PROSPECTO) {
         foreach ($ETAPAS_PROSPECTO as $E) if (normTxt($E) === normTxt($v)) {
-            if ($E === 'Oportunidad creada') throw new Exception("Cambio $n: las oportunidades vienen del funnel; Joan no marca prospectos como «Oportunidad creada».");
+            if ($E === 'Oportunidad creada') throw new Exception("Cambio $n: las oportunidades se crean en la pantalla del CRM; Joan no marca prospectos como «Oportunidad creada».");
             return $E;
         }
         throw new Exception("Cambio $n: etapa de prospecto no válida. Usa: " . implode(', ', array_diff($ETAPAS_PROSPECTO, ['Oportunidad creada'])) . '.');
@@ -464,17 +526,61 @@ function aplicarAgente($d, $ops) {
             $pa = $txt($campo($op, 'proxima_accion'), 300); $pf = (string) $campo($op, 'fecha_proxima_accion');
             if ($pa !== '' && $tipoEnt === 'company') throw new Exception("Cambio $n: la próxima acción va en una oportunidad o un prospecto, no en la empresa.");
             if ($pa !== '' && !$fecha($pf)) throw new Exception("Cambio $n: la próxima acción necesita fecha_proxima_accion (AAAA-MM-DD).");
-            array_unshift($d->activities, (object) ['id' => $uid('a'), 'date' => $f, 'userId' => $user, 'type' => $tipo, 'entityType' => $tipoEnt, 'entityId' => $ent->id,
-                'companyId' => $cid, 'desc' => 'Joan: ' . $desc, 'result' => $txt($campo($op, 'resultado')), 'nextAction' => $pa, 'nextActionDate' => $pa !== '' ? $pf : '']);
+            $nuevaAct = (object) ['id' => $uid('a'), 'date' => $f, 'userId' => $user, 'type' => $tipo, 'entityType' => $tipoEnt, 'entityId' => $ent->id,
+                'companyId' => $cid, 'desc' => 'Joan: ' . $desc, 'result' => $txt($campo($op, 'resultado')), 'nextAction' => $pa, 'nextActionDate' => $pa !== '' ? $pf : ''];
+            array_unshift($d->activities, $nuevaAct);
             $audit($ref, 'Actividad', '', $tipo . ': ' . mb_substr($desc, 0, 80));
             if ($pa !== '' && $tipoEnt === 'opp') {
-                $d->tasks[] = (object) ['id' => $uid('t'), 'title' => $pa, 'assigneeId' => $user, 'priority' => 'Media', 'due' => $pf, 'status' => 'Pendiente', 'createdAt' => $hoy, 'by' => 'Joan', 'entityType' => 'opp', 'entityId' => $ent->id];
+                $nuevaAct->taskId = $uid('t');
+                $d->tasks[] = (object) ['id' => $nuevaAct->taskId, 'title' => $pa, 'assigneeId' => $user, 'priority' => 'Media', 'due' => $pf, 'status' => 'Pendiente', 'createdAt' => $hoy, 'by' => 'Joan', 'entityType' => 'opp', 'entityId' => $ent->id];
                 $audit($ref, 'Tarea', '', "$pa ($pf)");
             } elseif ($pa !== '') {
                 $audit($ref, 'Próxima acción', $ent->nextAction . ($ent->nextActionDate ? ' (' . $ent->nextActionDate . ')' : ''), "$pa ($pf)");
                 $ent->nextAction = $pa; $ent->nextActionDate = $pf;
             }
             $res[] = "Actividad registrada en $ref" . ($pa !== '' && $tipoEnt === 'opp' ? " y tarea «{$pa}» ({$pf})" : '');
+            break;
+        // Actualizar una actividad existente (26-11-2026, traído del CRM Comercial): el cliente demora la respuesta.
+        // Trabaja sobre la vista de la cuenta del agente y después pasa por permAplicar: si la actividad o su tarea no
+        // se pueden cambiar con esos permisos, la llamada completa se rechaza (403) y no se guarda nada.
+        case 'actualizar_actividad':
+            $aid = trim((string) $campo($op, 'actividad'));
+            $act = null; foreach ((array) $d->activities as $x) if (isset($x->id) && $x->id === $aid) { $act = $x; break; }
+            if (!$act) throw new Exception("Cambio $n: no encontré la actividad «{$aid}» (usa el id que viene en ultimas_notas).");
+            if (!empty($act->sys) || ($act->type === 'Nota' && preg_match('/^(Funnel: |Actualización del funnel)/u', (string) $act->desc))) throw new Exception("Cambio $n: esa es una nota automática; no se actualiza.");
+            $hayRes = isset($op->resultado); $pa = $txt($campo($op, 'proxima_accion'), 300); $pf = (string) $campo($op, 'fecha_proxima_accion');
+            if (!$hayRes && $pa === '' && $pf === '') throw new Exception("Cambio $n: indica resultado o proxima_accion con fecha_proxima_accion.");
+            if ($pf !== '' && !$fecha($pf)) throw new Exception("Cambio $n: fecha_proxima_accion inválida (usa AAAA-MM-DD).");
+            if ($pf !== '' && $pa === '') $pa = isset($act->nextAction) ? (string) $act->nextAction : '';
+            if ($pa !== '' && $pf === '') throw new Exception("Cambio $n: la próxima acción necesita fecha_proxima_accion (AAAA-MM-DD).");
+            if ($pa !== '' && $act->entityType === 'company') throw new Exception("Cambio $n: la próxima acción va en una oportunidad o un prospecto, no en la empresa.");
+            $ant = ['result' => isset($act->result) ? (string) $act->result : '', 'nextAction' => isset($act->nextAction) ? (string) $act->nextAction : '', 'nextActionDate' => isset($act->nextActionDate) ? (string) $act->nextActionDate : ''];
+            $refA = 'Actividad ' . $act->type . ' ' . $act->date; $reg = null;
+            if ($act->entityType === 'opp') { foreach ((array) $d->opps as $o) if ($o->id === $act->entityId) { $reg = $o; $refA .= ' (' . $o->code . ')'; } }
+            elseif ($act->entityType === 'lead') { foreach ((array) $d->leads as $l) if ($l->id === $act->entityId) { $reg = $l; $refA .= ' (' . (!empty($l->code) ? $l->code : $l->id) . ')'; } }
+            if (!isset($act->hist) || !is_array($act->hist)) $act->hist = [];
+            $act->hist[] = (object) ['at' => $hoy, 'type' => $act->type, 'date' => $act->date, 'desc' => isset($act->desc) ? $act->desc : '',
+                'result' => $ant['result'], 'nextAction' => $ant['nextAction'], 'nextActionDate' => $ant['nextActionDate'], 'by' => $user, 'via' => 'Joan'];
+            $hecho = [];
+            if ($hayRes) { $r = $txt($op->resultado); if ($r !== $ant['result']) { $audit($refA, 'Resultado', $ant['result'], $r); $act->result = $r; $hecho[] = 'resultado'; } }
+            if ($pa !== '' && ($pa !== $ant['nextAction'] || $pf !== $ant['nextActionDate'])) {
+                $audit($refA, 'Próxima acción', trim($ant['nextAction'] . ' ' . $ant['nextActionDate']), "$pa $pf");
+                $act->nextAction = $pa; $act->nextActionDate = $pf;
+                // Tarea de seguimiento: la de la actividad o una abierta con el mismo título en el mismo registro (conserva su responsable)
+                $tk = null;
+                foreach ((array) $d->tasks as $t) if (in_array($t->status, ['Pendiente', 'En curso'], true) && $t->entityType === $act->entityType && $t->entityId === $act->entityId
+                    && ((!empty($act->taskId) && $t->id === $act->taskId) || ($ant['nextAction'] !== '' && $t->title === $ant['nextAction']))) { $tk = $t; if (!empty($act->taskId) && $t->id === $act->taskId) break; }
+                if ($tk) { $tk->title = $pa; $tk->due = $pf; $act->taskId = $tk->id; $hecho[] = "tarea movida al $pf"; }
+                elseif ($act->entityType === 'opp') {
+                    $act->taskId = $uid('t');
+                    $resp = $reg && !empty($reg->ownerId) ? (string) $reg->ownerId : $user;   // la tarea nueva va al dueño de la oportunidad
+                    $d->tasks[] = (object) ['id' => $act->taskId, 'title' => $pa, 'assigneeId' => $resp, 'priority' => 'Media', 'due' => $pf, 'status' => 'Pendiente', 'createdAt' => $hoy, 'by' => 'Joan', 'entityType' => 'opp', 'entityId' => $act->entityId];
+                    $hecho[] = "tarea creada ($pf)";
+                }
+                if ($act->entityType === 'lead' && $reg) { $reg->nextAction = $pa; $reg->nextActionDate = $pf; $hecho[] = 'próxima acción del prospecto'; }
+            }
+            if (!$hecho) { array_pop($act->hist); $res[] = "Sin cambios en $refA"; break; }
+            $res[] = "$refA actualizada: " . implode(', ', $hecho);
             break;
         case 'proxima_accion':
             $dst = $destino($op, $n);
@@ -660,7 +766,7 @@ function aplicarAgente($d, $ops) {
             break;
         case 'oportunidad':
         case 'actualizar_oportunidad':
-            throw new Exception("Cambio $n: las oportunidades vienen del funnel de First Security. Joan no las crea ni cambia su nombre, etapa, probabilidad, montos o fecha de cierre; puede registrar actividades, tareas y próximas acciones, o crear un prospecto.");
+            throw new Exception("Cambio $n: Joan todavía no crea oportunidades ni cambia su nombre, etapa, probabilidad, montos o fecha de cierre; eso se hace en la pantalla del CRM. Puede registrar actividades, tareas y próximas acciones, o crear un prospecto.");
         default:
             throw new Exception("Cambio $n: tipo «{$op->tipo}» no permitido. Usa actividad, proxima_accion, tarea, completar_tarea, empresa, contacto, prospecto, actualizar_prospecto o plan_objetivo.");
         }
@@ -761,11 +867,12 @@ function leerActual() { global $PDO, $ARCHIVO, $CABECERA; return $PDO ? almLeer(
 // se escribe todo o nada. Después escribe el JSON de siempre como red de seguridad (y su respaldo por hora).
 // $extra: filas adicionales para «cambios» (p. ej. la fusión de una empresa o un contacto), en la misma transacción.
 function escribirDatos($data, $rev, $savedAt, $origen, $extra = []) {
-    global $PDO, $ARCHIVO, $CABECERA, $HISTORIAL, $MAX_HISTORIAL, $DIR_DATOS;
+    global $PDO, $ARCHIVO, $CABECERA, $HISTORIAL, $MAX_HISTORIAL, $DIR_DATOS, $USUARIO_ACTUAL;
+    $usr = isset($USUARIO_ACTUAL) ? $USUARIO_ACTUAL : null;
     if ($PDO) {
-        try { $PDO->exec('BEGIN IMMEDIATE'); almGuardar($PDO, $data, $rev, $savedAt, $origen);
-            $insX = $PDO->prepare('INSERT INTO cambios (rev, en, origen, tabla, registro, accion, antes, despues) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-            foreach ($extra as $x) $insX->execute([$rev, date('c'), $origen, $x['tabla'], $x['registro'], $x['accion'], almJson($x['antes']), almJson($x['despues'])]);
+        try { $PDO->exec('BEGIN IMMEDIATE'); almGuardar($PDO, $data, $rev, $savedAt, $origen, $usr);
+            $insX = $PDO->prepare('INSERT INTO cambios (rev, en, origen, tabla, registro, accion, antes, despues, usuario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            foreach ($extra as $x) $insX->execute([$rev, date('c'), $origen, $x['tabla'], $x['registro'], $x['accion'], almJson($x['antes']), almJson($x['despues']), $usr]);
             $PDO->exec('COMMIT'); }
         catch (Exception $e) { try { $PDO->exec('ROLLBACK'); } catch (Exception $x) {} almLog($DIR_DATOS, 'Guardado fallido (no se escribió nada): ' . $e->getMessage()); return 'No se pudo guardar en la base de datos; no se perdió nada. Intenta de nuevo.'; }
         almRespaldo($PDO, $DIR_DATOS);
@@ -781,12 +888,11 @@ function escribirDatos($data, $rev, $savedAt, $origen, $extra = []) {
 }
 
 /* ---------- Clave ---------- */
-if (!defined('CRM_CLAVE') || CRM_CLAVE === '' || CRM_CLAVE === 'CAMBIA-ESTA-CLAVE') {
-    responder(503, ['error' => 'Define tu clave en config.php antes de usar el CRM.']);
-}
-if (strlen(CRM_CLAVE) < 10) {
-    responder(503, ['error' => 'La clave de config.php debe tener al menos 10 caracteres.']);
-}
+/* Desde aquí se atiende la petición. Cada persona entra con su cuenta (cuentas.php) y
+   los permisos de su rol y equipo se aplican en cada lectura y escritura (permisos.php). */
+require __DIR__ . '/cuentas.php';
+require __DIR__ . '/permisos.php';
+require __DIR__ . '/guardado.php';
 /* Origen de la petición:
    - local:      desde el mismo servidor (Joan en joansvr), sin pasar por ningún proxy
    - tailnet:    desde tu red Tailscale. Tailscale Serve agrega Tailscale-User-Login
@@ -883,24 +989,6 @@ function registrarFallo($f, $cab, $ip) {
     if ($h) { flock($h, LOCK_UN); fclose($h); }
 }
 
-$clave = isset($_SERVER['HTTP_X_CRM_CLAVE']) ? (string) $_SERVER['HTTP_X_CRM_CLAVE'] : '';
-$esAgente = defined('CRM_CLAVE_AGENTE') && strlen(CRM_CLAVE_AGENTE) >= 16 && hash_equals(CRM_CLAVE_AGENTE, $clave);
-// La clave del agente solo sirve dentro del servidor o desde tu red Tailscale, nunca desde internet
-// (salvo que config.php defina CRM_AGENTE_PUBLICO en true, p. ej. en un hosting).
-if ($esAgente && ($origen === 'cloudflare' || ($origen === 'publico' && !(defined('CRM_AGENTE_PUBLICO') && CRM_AGENTE_PUBLICO === true)))) {
-    if ($origen !== 'local') registrarFallo($INTENTOS, $CABECERA, $ipCliente);
-    usleep(500000);
-    responder(403, ['error' => 'La clave del agente no se acepta desde internet.']);
-}
-if ($esAgente && $_SERVER['REQUEST_METHOD'] !== 'GET' && (isset($_GET['accion']) ? $_GET['accion'] : '') !== 'agente-escribir') {
-    responder(403, ['error' => 'Con la clave del agente solo se puede leer o usar agente-escribir.']);
-}
-if (!$esAgente && !hash_equals(CRM_CLAVE, $clave)) {
-    if ($origen !== 'local') registrarFallo($INTENTOS, $CABECERA, $ipCliente);
-    usleep(500000);   // frena intentos repetidos
-    responder(401, ['error' => 'Clave incorrecta.']);
-}
-
 /* ---------- Carpeta de datos ---------- */
 if (!is_dir($DIR_DATOS) && !@mkdir($DIR_DATOS, 0750, true)) {
     responder(500, ['error' => 'No se pudo crear la carpeta datos. Revisa los permisos de la carpeta del CRM.']);
@@ -912,68 +1000,216 @@ if (!is_file($DIR_DATOS . '/.htaccess')) {
 $metodo = $_SERVER['REQUEST_METHOD'];
 $accion = isset($_GET['accion']) ? $_GET['accion'] : 'leer';
 
-/* ---------- Chat con Joan (panel del CRM) ----------
-   POST ?accion=joan            {texto, contexto, hilo} → {id, hilo}
-   GET  ?accion=joan-respuesta&id=…                    → {estado, texto, hilo, posicion}
-   Solo con la clave del CRM (no la del agente) y solo desde Tailscale o el propio
-   servidor: desde internet (Funnel) se rechaza. Reenvía al servicio joan-chat de
-   joansvr (127.0.0.1), que responde al tiro: Joan trabaja en segundo plano porque
-   php -S atiende una petición a la vez y Joan usa esta misma API. */
-if ($accion === 'joan' || $accion === 'joan-respuesta' || $accion === 'joan-estado') {
-    if ($esAgente) responder(403, ['error' => 'El chat no se usa con la clave del agente.']);
-    if ($origen === 'publico') responder(403, ['error' => 'El chat con Joan solo funciona por Tailscale o por Cloudflare Access.', 'fuera_tailnet' => true]);
-    $envChat = defined('JOAN_CHAT_ENV') ? JOAN_CHAT_ENV : dirname(__DIR__, 2) . '/joan/chat.env';
-    $cfgChat = is_readable($envChat) ? (parse_ini_file($envChat, false, INI_SCANNER_RAW) ?: []) : [];
-    $claveChat = isset($cfgChat['CHAT_CLAVE']) ? trim($cfgChat['CHAT_CLAVE'], "\"' ") : '';
-    $puertoChat = isset($cfgChat['CHAT_PUERTO']) ? (int) $cfgChat['CHAT_PUERTO'] : 8789;
-    if ($claveChat === '') responder(503, ['error' => 'Joan no está instalado en este servidor (falta ~/joan/chat.env). Corre local/instalar-chat.sh en joansvr.']);
-    if ($accion === 'joan') {
-        if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
-        $in = json_decode((string) file_get_contents('php://input'), true);
-        if (!is_array($in)) responder(400, ['error' => 'Mensaje mal formado.']);
-        $ruta = '/mensaje'; $metodoChat = 'POST';
-        $cuerpoChat = json_encode(['texto' => (string) ($in['texto'] ?? ''), 'contexto' => (string) ($in['contexto'] ?? ''), 'hilo' => (string) ($in['hilo'] ?? '')]);
-    } elseif ($accion === 'joan-respuesta') {
-        $ruta = '/respuesta?id=' . rawurlencode((string) ($_GET['id'] ?? '')); $metodoChat = 'GET'; $cuerpoChat = null;
-    } else {
-        $ruta = '/estado'; $metodoChat = 'GET'; $cuerpoChat = null;
-    }
-    $ctx = stream_context_create(['http' => [
-        'method' => $metodoChat, 'timeout' => 5, 'ignore_errors' => true,
-        'header' => "X-Joan-Clave: $claveChat\r\nContent-Type: application/json\r\n",
-        'content' => $cuerpoChat === null ? '' : $cuerpoChat,
-    ]]);
-    $resp = @file_get_contents("http://127.0.0.1:$puertoChat$ruta", false, $ctx);
-    if ($resp === false) responder(502, ['error' => 'Joan no responde en el servidor (servicio joan-chat). Revisa: systemctl status joan-chat']);
-    $codigo = 502;
-    foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $codigo = (int) $m[1];
-    $j = json_decode($resp, true);
-    responder($codigo, is_array($j) ? $j : ['error' => 'Respuesta inválida del servicio de Joan.']);
+try { $CTA = ctaAbrir($DIR_DATOS); } catch (Exception $e) { $CTA = null; }
+if (!$CTA) responder(503, ['error' => 'Las cuentas de usuario necesitan SQLite en el PHP del servidor (paquete php-sqlite3).']);
+
+/* Clave del agente (opcional): un programa (Joan) lee y escribe con los permisos de la cuenta
+   CRM_AGENTE_USUARIO. Sin esa cuenta definida y activa, la clave no sirve. Solo dentro del
+   servidor o la red Tailscale, salvo CRM_AGENTE_PUBLICO. */
+$clave = isset($_SERVER['HTTP_X_CRM_CLAVE']) ? (string) $_SERVER['HTTP_X_CRM_CLAVE'] : '';
+$esAgente = $clave !== '' && defined('CRM_CLAVE_AGENTE') && strlen(CRM_CLAVE_AGENTE) >= 16 && hash_equals(CRM_CLAVE_AGENTE, $clave);
+if ($clave !== '' && !$esAgente) {
+    if ($origen !== 'local') registrarFallo($INTENTOS, $CABECERA, $ipCliente);
+    usleep(500000);
+    responder(401, ['error' => 'Clave incorrecta.']);
+}
+if ($esAgente && ($origen === 'cloudflare' || ($origen === 'publico' && !(defined('CRM_AGENTE_PUBLICO') && CRM_AGENTE_PUBLICO === true)))) {
+    if ($origen !== 'local') registrarFallo($INTENTOS, $CABECERA, $ipCliente);
+    usleep(500000);
+    responder(403, ['error' => 'La clave del agente no se acepta desde internet.']);
+}
+if ($esAgente && !in_array($accion, ['agente', 'agente-escribir'], true)) {
+    responder(403, ['error' => 'Con la clave del agente solo se puede usar agente y agente-escribir.']);
+}
+// Toda petición de la pantalla trae la cabecera X-CRM: una página de otro sitio no puede agregarla (ni leer la respuesta)
+if (!$esAgente && (!isset($_SERVER['HTTP_X_CRM']) || $_SERVER['HTTP_X_CRM'] !== '1')) {
+    responder(403, ['error' => 'Petición no válida.']);
 }
 
-$PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA);
+$esHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') || $porCloudflare;
+$rutaCookie = rtrim(str_replace('\\', '/', dirname(isset($_SERVER['SCRIPT_NAME']) ? $_SERVER['SCRIPT_NAME'] : '/api.php')), '/') . '/';
+function ponerCookie($valor, $hasta) {
+    global $esHttps, $rutaCookie;
+    setcookie('crm_sesion', $valor, ['expires' => $hasta, 'path' => $rutaCookie, 'secure' => $esHttps, 'httponly' => true, 'samesite' => 'Strict']);
+}
+$tokenSesion = isset($_COOKIE['crm_sesion']) ? (string) $_COOKIE['crm_sesion'] : '';
+$agenteNav = isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
+
+/* ---------- Ingreso y salida ----------
+   POST ?accion=entrar  {usuario, clave} | {desafio, nueva_clave} | {desafio, codigo}  (ver ctaEntrar)
+   POST ?accion=salir   cierra la sesión de este navegador */
+if ($accion === 'entrar') {
+    if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
+    $in = json_decode((string) file_get_contents('php://input'));
+    [$cod, $cuerpo, $tok] = ctaEntrar($CTA, $in, $ipCliente, $agenteNav);
+    if ($cod === 401 && $origen !== 'local') { registrarFallo($INTENTOS, $CABECERA, $ipCliente); usleep(300000); }
+    if ($tok) ponerCookie($tok, time() + (int) (ctaHorasSesion() * 3600));
+    unset($cuerpo['fallo']);
+    responder($cod, $cuerpo);
+}
+if ($accion === 'salir') {
+    if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
+    $s = ctaToken($CTA, $tokenSesion, 'sesion');
+    if ($s) { ctaEvento($CTA, $s['usuario_id'], $s['usuario_id'], 'salida', '', $ipCliente); ctaBorrarToken($CTA, $tokenSesion); }
+    ponerCookie('', time() - 3600);
+    responder(200, ['ok' => true]);
+}
+
+/* ---------- Quién hace la petición ---------- */
+if ($esAgente) {
+    $fila = defined('CRM_AGENTE_USUARIO') ? ctaFilaPorUsuario($CTA, CRM_AGENTE_USUARIO) : null;
+    if (!$fila || !(int) $fila['activo']) responder(403, ['error' => 'La clave del agente no tiene una cuenta activa asociada (CRM_AGENTE_USUARIO en config.php).']);
+} else {
+    $fila = ctaSesionActual($CTA, $tokenSesion);
+    if (!$fila) { if ($tokenSesion !== '') ponerCookie('', time() - 3600); responder(401, ['error' => 'Inicia sesión con tu usuario.', 'sesion' => false]); }
+}
+$YO = ctaPublico($fila);
+$CTX = permCtx($YO, ctaDirectorio($CTA));
+$USUARIO_ACTUAL = $YO->id;   // queda en «cambios» junto con cada alta, cambio y baja
+
+if ($accion === 'sesion') responder(200, ['usuario' => $YO]);
+
+// Cambiar la propia clave: pide la actual. Cierra las otras sesiones de la persona.
+if ($accion === 'cambiar-clave') {
+    if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
+    $in = json_decode((string) file_get_contents('php://input'));
+    if (!is_object($in) || !password_verify(isset($in->actual) ? (string) $in->actual : '', $fila['clave_hash'])) { usleep(300000); responder(400, ['error' => 'La clave actual no es correcta.']); }
+    if (password_verify(isset($in->nueva) ? (string) $in->nueva : '', $fila['clave_hash'])) responder(400, ['error' => 'La clave nueva debe ser distinta de la actual.']);
+    $e = ctaCambiarClave($CTA, $YO->id, isset($in->nueva) ? (string) $in->nueva : '');
+    if ($e) responder(400, ['error' => $e]);
+    ctaCerrarSesiones($CTA, $YO->id);
+    ponerCookie(ctaNuevoToken($CTA, $YO->id, 'sesion', ctaHorasSesion() * 3600, null, $ipCliente, $agenteNav), time() + (int) (ctaHorasSesion() * 3600));
+    responder(200, ['ok' => true]);
+}
+
+/* ---------- Administración de cuentas (solo administrador) ----------
+   GET  ?accion=usuarios → cuentas con su estado
+   POST ?accion=usuarios {op: crear | editar | clave | segundo-factor | traspasar, …} */
+if ($accion === 'usuarios') {
+    if (!$CTX->admin) responder(403, ['error' => 'Solo el administrador administra las cuentas.']);
+    if ($metodo === 'GET') {
+        $out = [];
+        foreach ($CTA->query('SELECT * FROM usuarios ORDER BY activo DESC, nombre') as $r) {
+            $p = ctaPublico($r);
+            $p->segundoFactor = (bool) $r['totp_activo']; $p->claveTemporal = (bool) $r['clave_temporal'];
+            $p->bloqueada = (int) $r['bloqueado_hasta'] > time(); $p->ultimoIngreso = $r['ultimo_ingreso'];
+            $out[] = $p;
+        }
+        responder(200, ['usuarios' => $out, 'roles' => CTA_ETIQUETAS]);
+    }
+    if ($metodo !== 'POST') responder(405, ['error' => 'Método no permitido.']);
+    $in = json_decode((string) file_get_contents('php://input'));
+    $op = is_object($in) && isset($in->op) ? (string) $in->op : '';
+    $id = is_object($in) && isset($in->id) ? (string) $in->id : '';
+    if ($op === 'crear') {
+        [$e, $nid, $temp] = ctaCrear($CTA, $in, $YO->id);
+        if ($e) responder(400, ['error' => $e]);
+        responder(200, ['ok' => true, 'id' => $nid, 'claveTemporal' => $temp]);
+    }
+    if ($op === 'editar') {
+        if ($id === $YO->id && isset($in->activo) && empty($in->activo)) responder(400, ['error' => 'No puedes desactivar tu propia cuenta.']);
+        $e = ctaEditar($CTA, $id, $in, $YO->id);
+        if ($e) responder(400, ['error' => $e]);
+        responder(200, ['ok' => true]);
+    }
+    if ($op === 'clave') {
+        [$temp, $e] = ctaReiniciarClave($CTA, $id, $YO->id);
+        if ($e) responder(400, ['error' => $e]);
+        responder(200, ['ok' => true, 'claveTemporal' => $temp]);
+    }
+    if ($op === 'segundo-factor') {
+        $e = ctaReiniciarSegundoFactor($CTA, $id, $YO->id);
+        if ($e) responder(400, ['error' => $e]);
+        responder(200, ['ok' => true]);
+    }
+    if ($op === 'traspasar') {
+        // La cartera de una persona pasa a otra: prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a su cargo.
+        // Las actividades y las tareas cerradas siguen con quien las hizo (el historial conserva quién hizo cada cosa).
+        $de = is_object($in) && isset($in->de) ? (string) $in->de : ''; $a = is_object($in) && isset($in->a) ? (string) $in->a : '';
+        $fa = ctaFila($CTA, $a);
+        if ($de === '' || !ctaFila($CTA, $de) || !$fa || !(int) $fa['activo'] || $de === $a) responder(400, ['error' => 'Elige a la persona que entrega y a una persona activa distinta que recibe.']);
+        $PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA);
+        $lock = fopen($DIR_DATOS . '/.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
+        $actual = leerActual();
+        if (!$actual->data) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos.']); }
+        $n = [];
+        foreach (['leads' => 'ownerId', 'plans' => 'ownerId', 'opps' => 'ownerId', 'offers' => 'ownerId', 'companies' => 'ownerId', 'tasks' => 'assigneeId'] as $t => $campo)
+            foreach (permLista($actual->data, $t) as $x) {
+                if (permTxt($x, $campo) !== $de) continue;
+                if ($t === 'tasks' && !in_array(permTxt($x, 'status'), ['Pendiente', 'En curso'], true)) continue;
+                $x->$campo = $a; $n[$t] = ($n[$t] ?? 0) + 1;
+            }
+        if (isset($actual->data->config->targets->$de) && !isset($actual->data->config->targets->$a)) { $actual->data->config->targets->$a = $actual->data->config->targets->$de; }
+        $nrev = (int) $actual->rev + 1;
+        $err = $n ? escribirDatos($actual->data, $nrev, isset($actual->data->savedAt) ? $actual->data->savedAt : 0, 'traspaso') : '';
+        flock($lock, LOCK_UN);
+        if ($err) responder(500, ['error' => $err]);
+        ctaEvento($CTA, $de, $YO->id, 'cartera traspasada', 'a ' . $fa['nombre'] . ': ' . json_encode($n, JSON_UNESCAPED_UNICODE));
+        responder(200, ['ok' => true, 'traspasados' => (object) $n, 'rev' => $n ? $nrev : null]);
+    }
+    responder(400, ['error' => 'Operación no reconocida.']);
+}
+
+/* ---------- Chat con Joan ----------
+   El Joan de la versión de una sola persona (servicio joan-chat del servidor de Claudio) no se usa
+   aquí. Joan por usuario, con la clave de API de cada uno, llega en una fase posterior. */
+if ($accion === 'joan' || $accion === 'joan-respuesta' || $accion === 'joan-estado') {
+    responder(403, ['error' => 'Joan por usuario todavía no está disponible.']);
+}
+
+$PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA);   // null: se sigue con el JSON (sin historial ni recuperación)
+
+// Lo que esta persona ve de un documento {rev, savedAt, data}
+function vistaDe($doc) {
+    global $CTX;
+    $v = (object) ['rev' => $doc->rev, 'savedAt' => $doc->savedAt, 'data' => $doc->data ? permVista($doc->data, $CTX) : null];
+    return $v;
+}
+
+// Conflictos: quién y cuándo cambió por última vez cada registro (con la base; con el JSON no hay ese dato)
+function guardQuien($conf) {
+    global $PDO, $CTX;
+    foreach ($conf as &$c) {
+        $c['quien'] = ''; $c['en'] = '';
+        if (!$PDO) continue;
+        $st = $PDO->prepare('SELECT usuario, en, origen FROM cambios WHERE tabla = ? AND registro = ? ORDER BY n DESC LIMIT 1'); $st->execute([$c['t'], $c['id']]);
+        $f = $st->fetch(PDO::FETCH_ASSOC);
+        if ($f) { $c['quien'] = isset($CTX->dir[$f['usuario']]) ? $CTX->dir[$f['usuario']]->name : ($f['origen'] === 'Joan' ? 'Joan' : ''); $c['en'] = $f['en']; }
+    }
+    return $conf;
+}
 
 /* ---------- Lectura ---------- */
 if ($metodo === 'GET') {
-    if ($accion === 'historial') {   // historial completo de un registro (solo con la clave del CRM)
-        if ($esAgente) responder(403, ['error' => 'No disponible con la clave del agente.']);
+    if ($accion === 'historial') {   // historial completo de un registro que la persona puede ver
         $t = isset($_GET['tabla']) ? (string) $_GET['tabla'] : ''; $i = isset($_GET['id']) ? (string) $_GET['id'] : '';
-        responder(200, ['almacen' => $PDO ? 'sqlite' : 'json', 'historial' => $PDO && $t !== '' && $i !== '' ? almHistorial($PDO, $t, $i) : []]);
+        if (!$PDO) responder(200, ['almacen' => 'json', 'historial' => []]);
+        $st = $PDO->prepare('SELECT datos FROM registros WHERE tabla = ? AND id = ?'); $st->execute([$t, $i]); $dat = $st->fetchColumn();
+        if ($t === '' || $i === '' || $dat === false || !permVeRegistro($CTX, leerActual()->data, $t, json_decode($dat))) responder(200, ['almacen' => 'sqlite', 'historial' => []]);
+        responder(200, ['almacen' => 'sqlite', 'historial' => almHistorial($PDO, $t, $i)]);
     }
-    if ($accion === 'eliminados') {   // registros eliminados que se pueden recuperar (solo con la clave del CRM)
-        if ($esAgente) responder(403, ['error' => 'No disponible con la clave del agente.']);
-        responder(200, ['almacen' => $PDO ? 'sqlite' : 'json', 'eliminados' => $PDO ? almEliminados($PDO) : []]);
+    if ($accion === 'eliminados') {   // registros eliminados que la persona puede recuperar
+        if (!$PDO) responder(200, ['almacen' => 'json', 'eliminados' => []]);
+        $full = leerActual()->data;
+        responder(200, ['almacen' => 'sqlite', 'eliminados' => almEliminados($PDO, 100, function ($t, $d) use ($full) { global $CTX; return permRecupera($CTX, $full, $t, $d); })]);
     }
     if ($accion === 'rev') {   // liviano: sin leer todos los datos
-        $rev = $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev;
-        responder(200, ['rev' => $rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => leerAjustes($AJUSTES, $CABECERA), 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
+        responder(200, ['rev' => $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX), 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
     }
     $actual = leerActual();
-    $ajustes = leerAjustes($AJUSTES, $CABECERA);
-    if ($accion === 'agente') responder(200, resumenAgente($actual, $ajustes));
-    $actual->ajustes = $ajustes;
-    $actual->almacen = almEstado($PDO, $DIR_DATOS);
-    responder(200, $actual);
+    $ajustes = permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX);
+    if ($accion === 'agente') {
+        if (!$actual->data) responder(200, resumenAgente((object) ['rev' => 0, 'data' => (object) []], $ajustes));
+        responder(200, resumenAgente(vistaDe($actual), $ajustes));
+    }
+    if ($esAgente) responder(403, ['error' => 'Con la clave del agente solo se puede usar agente y agente-escribir.']);
+    $v = vistaDe($actual);
+    $v->ajustes = $ajustes;
+    $v->almacen = almEstado($PDO, $DIR_DATOS);
+    $v->yo = $YO;
+    $v->usuarios = permVista((object) [], $CTX)->users;
+    responder(200, $v);
 }
 
 /* ---------- Escritura ---------- */
@@ -985,7 +1221,7 @@ if ($metodo === 'POST') {
     }
     $cuerpo = json_decode($entrada);
 
-    // Cambios acotados del agente: se aplican sobre la versión actual del servidor
+    // Cambios acotados del agente: se aplican sobre lo que ve su cuenta y pasan por los mismos permisos
     if ($accion === 'agente-escribir') {
         if (!is_object($cuerpo) || !isset($cuerpo->ops) || !is_array($cuerpo->ops) || !$cuerpo->ops) responder(400, ['error' => 'Envía {"ops":[...]} con al menos un cambio.']);
         if (count($cuerpo->ops) > 50) responder(400, ['error' => 'Máximo 50 cambios por llamada.']);
@@ -993,15 +1229,17 @@ if ($metodo === 'POST') {
         if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
         $actual = leerActual();
         if (!$actual->data) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos.']); }
-        try { $hecho = aplicarAgente($actual->data, $cuerpo->ops); }
+        $vista = permVista($actual->data, $CTX);
+        try { $hecho = aplicarAgente($vista, $cuerpo->ops); $nuevo = permAplicar($actual->data, $vista, $CTX); guardCodigos($actual->data, $nuevo, $CTX); }
         catch (Exception $e) { flock($lock, LOCK_UN); responder(400, ['error' => $e->getMessage()]); }
+        if ($CTX->avisos) { flock($lock, LOCK_UN); responder(403, ['error' => implode(' ', $CTX->avisos)]); }
         $nrev = (int) $actual->rev + 1;
-        $err = escribirDatos($actual->data, $nrev, $actual->data->savedAt, 'Joan');
+        $err = escribirDatos($nuevo, $nrev, isset($actual->data->savedAt) ? $actual->data->savedAt : 0, 'Joan');
         flock($lock, LOCK_UN);
         if ($err) responder(500, ['error' => $err]);
         responder(200, ['ok' => true, 'rev' => $nrev, 'hecho' => $hecho]);
     }
-    if ($esAgente) responder(403, ['error' => 'Con la clave del agente solo se puede leer o usar agente-escribir.']);
+    if ($esAgente) responder(403, ['error' => 'Con la clave del agente solo se puede usar agente y agente-escribir.']);
 
     // Recuperar un registro eliminado (vuelve con sus últimos datos; queda en el historial)
     if ($accion === 'restaurar') {
@@ -1009,7 +1247,10 @@ if ($metodo === 'POST') {
         $t = isset($cuerpo->tabla) ? (string) $cuerpo->tabla : ''; $i = isset($cuerpo->id) ? (string) $cuerpo->id : '';
         $lock = fopen($DIR_DATOS . '/.lock', 'c');
         if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
-        try { $PDO->exec('BEGIN IMMEDIATE'); $nrev = almRestaurar($PDO, $t, $i, 'pantalla'); $PDO->exec('COMMIT'); }
+        $st = $PDO->prepare('SELECT datos FROM registros WHERE tabla = ? AND id = ? AND eliminado_en IS NOT NULL'); $st->execute([$t, $i]); $dat = $st->fetchColumn();
+        if ($dat === false) { flock($lock, LOCK_UN); responder(404, ['error' => 'No hay un registro eliminado con ese id.']); }
+        if (!permRecupera($CTX, leerActual()->data, $t, json_decode($dat))) { flock($lock, LOCK_UN); responder(403, ['error' => 'No tienes permiso para recuperar ese registro.']); }
+        try { $PDO->exec('BEGIN IMMEDIATE'); $nrev = almRestaurar($PDO, $t, $i, 'pantalla', $USUARIO_ACTUAL); $PDO->exec('COMMIT'); }
         catch (Exception $e) { try { $PDO->exec('ROLLBACK'); } catch (Exception $x) {} flock($lock, LOCK_UN); responder(500, ['error' => 'No se pudo recuperar.']); }
         if (!$nrev) { flock($lock, LOCK_UN); responder(404, ['error' => 'No hay un registro eliminado con ese id.']); }
         $doc = almLeer($PDO);
@@ -1018,8 +1259,9 @@ if ($metodo === 'POST') {
         responder(200, ['ok' => true, 'rev' => $nrev]);
     }
 
-    // Parámetros de configuración: archivo propio, sin control de revisión
+    // Parámetros de configuración: archivo propio, sin control de revisión. Solo el administrador.
     if ($accion === 'ajustes') {
+        if (!$CTX->admin) responder(403, ['error' => 'Solo el administrador cambia la configuración.']);
         if (!is_object($cuerpo) || !isset($cuerpo->ajustes) || !is_object($cuerpo->ajustes)) {
             responder(400, ['error' => 'Los ajustes enviados no tienen el formato esperado.']);
         }
@@ -1032,37 +1274,92 @@ if ($metodo === 'POST') {
         responder(200, ['ok' => true]);
     }
 
+    if ($accion !== 'leer' && $accion !== '') responder(400, ['error' => 'Acción no reconocida.']);
+
+    // Guardado registro por registro (guardado.php): solo lo que cambió, mezclado con lo que guardaron otras personas
+    if (is_object($cuerpo) && isset($cuerpo->cambios) && !isset($cuerpo->data)) {
+        $lock = fopen($DIR_DATOS . '/.lock', 'c');
+        if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
+        $actual = leerActual();
+        if ($actual->data === null) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos: el administrador debe iniciarlo.', 'rev' => (int) $actual->rev, 'data' => null]); }
+        $base = isset($cuerpo->baseRev) ? (int) $cuerpo->baseRev : -1;
+        try {
+            list($vMezcla, $conflictos, $tocados) = guardMezclar(permVista($actual->data, $CTX, false), $cuerpo->cambios, $CTX);
+            $nuevo = permAplicar($actual->data, $vMezcla, $CTX);
+        } catch (Exception $e) {
+            if (!($e instanceof GuardRechazo) && !($e instanceof PermRechazo)) throw $e;
+            flock($lock, LOCK_UN); $v = vistaDe($actual); $v->error = $e->getMessage(); $v->rechazo = true; responder(422, $v);
+        }
+        $avisos = $CTX->avisos;
+        list($avCod, $renombres) = guardCodigos($actual->data, $nuevo, $CTX);
+        $avisos = array_merge($avisos, $avCod);
+        list($errBaja, $extra) = validarBajas($actual->data, $nuevo);
+        if ($errBaja !== '') { flock($lock, LOCK_UN); $v = vistaDe($actual); $v->error = $errBaja; $v->rechazo = true; responder(422, $v); }
+        $nrev = (int) $actual->rev + 1;
+        $err = escribirDatos($nuevo, $nrev, isset($nuevo->savedAt) ? $nuevo->savedAt : 0, 'pantalla', $extra);
+        flock($lock, LOCK_UN);
+        if ($err) responder(500, ['error' => $err]);
+        $vf = permVista($nuevo, $CTX);
+        $r = ['rev' => $nrev];
+        if ($conflictos) $r['conflictos'] = guardQuien($conflictos);
+        if ($avisos) $r['avisos'] = $avisos;
+        if ($renombres) $r['codigos'] = $renombres;
+        // Si alguien más guardó entremedio (o algo no se aplicó), la pantalla recibe su vista completa; si no, solo lo que tocó
+        if ($base !== (int) $actual->rev || $conflictos || $avisos) $r['data'] = $vf; else $r += guardDevolver($vf, $tocados);
+        responder(200, $r);
+    }
+
     if (!is_object($cuerpo) || !isset($cuerpo->data) || !is_object($cuerpo->data)
         || !isset($cuerpo->data->companies) || !is_array($cuerpo->data->companies)) {
         responder(400, ['error' => 'Los datos enviados no tienen el formato del CRM.']);
     }
+    $reemplazo = isset($cuerpo->reemplazo) && $cuerpo->reemplazo === true;
+    if ($reemplazo && !$CTX->admin) responder(403, ['error' => 'Solo el administrador puede reemplazar todos los datos (restaurar un respaldo o empezar de cero).']);
 
     $lock = fopen($DIR_DATOS . '/.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
 
     $actual = leerActual();
+    if ($actual->data === null && !$CTX->admin) { flock($lock, LOCK_UN); responder(403, ['error' => 'El CRM aún no tiene datos: el administrador debe iniciarlo.']); }
     $base = isset($cuerpo->baseRev) ? (int) $cuerpo->baseRev : -1;
     if ($actual->data !== null && $base !== (int) $actual->rev) {
         flock($lock, LOCK_UN);
-        responder(409, $actual);   // otro dispositivo guardó antes
+        responder(409, vistaDe($actual));   // otra persona u otro dispositivo guardó antes
     }
+
+    // Cada alta, cambio y baja se revisa contra los permisos y se aplica sobre los datos completos
+    if ($reemplazo || $actual->data === null) {
+        $nuevo = permCopia($cuerpo->data);
+        foreach (PERM_NO_GUARDAR as $k) unset($nuevo->$k);
+    } else {
+        try { $nuevo = permAplicar($actual->data, $cuerpo->data, $CTX); }
+        catch (PermRechazo $e) { flock($lock, LOCK_UN); $v = vistaDe($actual); $v->error = $e->getMessage(); $v->rechazo = true; responder(422, $v); }
+    }
+    $avisos = $CTX->avisos;
+    $renombres = [];
+    if (!$reemplazo && $actual->data !== null) { list($avCod, $renombres) = guardCodigos($actual->data, $nuevo, $CTX); $avisos = array_merge($avisos, $avCod); }
 
     // Empresas y contactos que dejan de venir: solo sin historial o fusionados (ver validarBajas)
     $extra = [];
-    if ($actual->data !== null && !(isset($cuerpo->reemplazo) && $cuerpo->reemplazo === true)) {
-        list($errBaja, $extra) = validarBajas($actual->data, $cuerpo->data);
+    if ($actual->data !== null && !$reemplazo) {
+        list($errBaja, $extra) = validarBajas($actual->data, $nuevo);
         if ($errBaja !== '') {
             flock($lock, LOCK_UN);
-            $actual->error = $errBaja; $actual->rechazo = true;
-            responder(422, $actual);   // la pantalla vuelve a la versión del servidor y muestra el motivo
+            $v = vistaDe($actual); $v->error = $errBaja; $v->rechazo = true;
+            responder(422, $v);   // la pantalla vuelve a la versión del servidor y muestra el motivo
         }
     }
 
     $nrev = (int) $actual->rev + 1;
-    $err = escribirDatos($cuerpo->data, $nrev, isset($cuerpo->data->savedAt) ? $cuerpo->data->savedAt : 0, 'pantalla', $extra);
+    $err = escribirDatos($nuevo, $nrev, isset($cuerpo->data->savedAt) ? $cuerpo->data->savedAt : 0, 'pantalla', $extra);
     flock($lock, LOCK_UN);
     if ($err) responder(500, ['error' => $err]);
-    responder(200, ['rev' => $nrev]);
+    // La copia completa se usa solo al iniciar, al restaurar o al subir cambios hechos sin conexión: la pantalla
+    // recibe siempre su vista como quedó (con lo que puso el servidor: códigos, trazabilidad, lo no permitido fuera)
+    $r = ['rev' => $nrev, 'data' => permVista($nuevo, $CTX)];
+    if ($avisos) $r['avisos'] = $avisos;
+    if ($renombres) $r['codigos'] = $renombres;
+    responder(200, $r);
 }
 
 responder(405, ['error' => 'Método no permitido.']);
