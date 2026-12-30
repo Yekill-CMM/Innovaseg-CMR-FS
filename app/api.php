@@ -9,6 +9,8 @@
    - POST ?accion=cambiar-clave  {actual, nueva}
    - GET/POST ?accion=usuarios   administración de cuentas (administrador) y traspaso de cartera (gerente): ver PERM_FUNCIONES
    Datos (siempre con los permisos de la persona: permisos.php):
+   - GET  ?accion=usuarios&ver=registro  accesos y cambios de cuentas {tipo, persona, antes}
+   - GET/POST ?accion=respaldos  lista, {op: crear} y {op: restaurar, id}: función «respaldos». Nunca entrega su contenido
    - GET  ?accion=leer           lo que la persona puede ver {rev, savedAt, data, yo, usuarios}
    - GET  ?accion=rev            solo la revisión actual {rev, savedAt}
    - POST {baseRev, cambios}     guardado registro por registro (guardado.php): solo lo que cambió, con la
@@ -27,7 +29,7 @@
    - GET  ?accion=historial | eliminados, POST ?accion=restaurar: dentro del alcance de la persona
    - GET  ?accion=agente, POST ?accion=agente-escribir: para un programa con la clave del agente
      (CRM_CLAVE_AGENTE), que actúa con los permisos de la cuenta CRM_AGENTE_USUARIO.
-   La cuenta de administrador solo usa sesion, cambiar-clave, usuarios y salir: ningún dato comercial sale hacia ella
+   La cuenta de administrador solo usa sesion, cambiar-clave, usuarios, respaldos y salir: ningún dato comercial sale hacia ella
    (leer le responde quién es, con data en null) ni se guarda desde ella.
    Toda petición de la pantalla trae la cabecera X-CRM: 1 y la cookie de sesión (HttpOnly, SameSite=Strict).
    Los datos se guardan en la base SQLite datos/crm.db, con la copia JSON de siempre en
@@ -1095,6 +1097,18 @@ if ($accion === 'cambiar-clave') {
     responder(200, ['ok' => true]);
 }
 
+// Lo que una persona tiene a su nombre y pasa a otra en un traspaso: [[tabla, campo del dueño, registro]]
+function carteraDe($data, $id) {
+    $out = [];
+    foreach (['leads' => 'ownerId', 'plans' => 'ownerId', 'opps' => 'ownerId', 'offers' => 'ownerId', 'companies' => 'ownerId', 'tasks' => 'assigneeId'] as $t => $campo)
+        foreach (permLista($data, $t) as $x) {
+            if (permTxt($x, $campo) !== $id) continue;
+            if ($t === 'tasks' && !in_array(permTxt($x, 'status'), ['Pendiente', 'En curso'], true)) continue;
+            $out[] = [$t, $campo, $x];
+        }
+    return $out;
+}
+
 /* ---------- Administración de cuentas (función «cuentas»; traspasar, función «traspaso») ----------
    GET  ?accion=usuarios → cuentas con su estado
    POST ?accion=usuarios {op: crear | editar | clave | clave-inicial | segundo-factor | traspasar, …} */
@@ -1102,6 +1116,7 @@ if ($accion === 'usuarios') {
     $soloCuentas = function () use ($CTX) { if (!permCtxPuede($CTX, 'cuentas')) responder(403, ['error' => 'Solo el administrador administra las cuentas.']); };
     if ($metodo === 'GET') {
         $soloCuentas();
+        if (($_GET['ver'] ?? '') === 'registro') responder(200, ctaRegistro($CTA, (string) ($_GET['tipo'] ?? ''), (string) ($_GET['persona'] ?? ''), (int) ($_GET['antes'] ?? 0)));
         $out = [];
         foreach ($CTA->query('SELECT * FROM usuarios ORDER BY activo DESC, nombre') as $r) {
             $p = ctaPublico($r);
@@ -1124,9 +1139,14 @@ if ($accion === 'usuarios') {
     }
     if ($op === 'editar') {
         if ($id === $YO->id && isset($in->activo) && empty($in->activo)) responder(400, ['error' => 'No puedes desactivar tu propia cuenta.']);
+        $era = ctaFila($CTA, $id);
         $e = ctaEditar($CTA, $id, $in, $YO->id);
         if ($e) responder(400, ['error' => $e]);
-        responder(200, ['ok' => true]);
+        // Si deja de poder llevar cartera (desactivada, o pasa a administrador), se avisa solo si tiene algo a su nombre, sin decir qué ni cuánto
+        $es = ctaFila($CTA, $id); $lleva = function ($r) { return (int) $r['activo'] && $r['rol'] !== 'admin'; };
+        $cartera = false;
+        if ($lleva($era) && !$lleva($es)) { $PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA); $cartera = (bool) carteraDe(leerActual()->data, $id); }
+        responder(200, ['ok' => true, 'cartera' => $cartera]);
     }
     if ($op === 'clave') {
         [$temp, $e] = ctaReiniciarClave($CTA, $id, $YO->id, true);
@@ -1155,12 +1175,7 @@ if ($accion === 'usuarios') {
         $actual = leerActual();
         if (!$actual->data) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos.']); }
         $n = [];
-        foreach (['leads' => 'ownerId', 'plans' => 'ownerId', 'opps' => 'ownerId', 'offers' => 'ownerId', 'companies' => 'ownerId', 'tasks' => 'assigneeId'] as $t => $campo)
-            foreach (permLista($actual->data, $t) as $x) {
-                if (permTxt($x, $campo) !== $de) continue;
-                if ($t === 'tasks' && !in_array(permTxt($x, 'status'), ['Pendiente', 'En curso'], true)) continue;
-                $x->$campo = $a; $n[$t] = ($n[$t] ?? 0) + 1;
-            }
+        foreach (carteraDe($actual->data, $de) as [$t, $campo, $x]) { $x->$campo = $a; $n[$t] = ($n[$t] ?? 0) + 1; }
         if (isset($actual->data->config->targets->$de) && !isset($actual->data->config->targets->$a)) { $actual->data->config->targets->$a = $actual->data->config->targets->$de; }
         $nrev = (int) $actual->rev + 1;
         $err = $n ? escribirDatos($actual->data, $nrev, isset($actual->data->savedAt) ? $actual->data->savedAt : 0, 'traspaso') : '';
@@ -1170,6 +1185,43 @@ if ($accion === 'usuarios') {
         responder(200, ['ok' => true, 'traspasados' => (object) $n, 'rev' => $n ? $nrev : null]);
     }
     responder(400, ['error' => 'Operación no reconocida.']);
+}
+
+/* ---------- Respaldos (función «respaldos») ----------
+   El administrador los genera y los restaura; la respuesta trae solo fecha, tipo y tamaño, nunca el contenido.
+   Restaurar es un guardado más: antes queda un respaldo «previo», «cambios» anota cada diferencia y nada se borra
+   físicamente. La configuración, las metas y las cuentas no se tocan. El gerente recibe un aviso. */
+if ($accion === 'respaldos') {
+    if (!permCtxPuede($CTX, 'respaldos') || $esAgente) responder(403, ['error' => 'Los respaldos del servidor los maneja el administrador.']);
+    $PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA);
+    if (!$PDO) responder(409, ['error' => 'Los respaldos requieren la base de datos (SQLite) en el servidor.']);
+    if ($metodo === 'GET') responder(200, ['respaldos' => almRespaldos($DIR_DATOS)]);
+    if ($metodo !== 'POST') responder(405, ['error' => 'Método no permitido.']);
+    $in = json_decode(cuerpoPeticion()); $op = permTxt($in, 'op'); $id = permTxt($in, 'id');
+    if ($op !== 'crear' && $op !== 'restaurar') responder(400, ['error' => 'Operación no reconocida.']);
+    $lock = fopen($DIR_DATOS . '/.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
+    if ($op === 'crear') {
+        $nuevo = almRespaldoCrear($PDO, $DIR_DATOS, 'manual'); flock($lock, LOCK_UN);
+        if ($nuevo === '') responder(500, ['error' => 'No se pudo generar el respaldo. Revisa el espacio en el servidor.']);
+        ctaEvento($CTA, null, $YO->id, 'respaldo generado', '', $ipCliente);
+        responder(200, ['ok' => true, 'respaldos' => almRespaldos($DIR_DATOS)]);
+    }
+    [$e, $datos] = almRespaldoLeer($DIR_DATOS, $id);   // se lee antes de crear el previo, que puede sacar de la lista a uno antiguo
+    if ($e) { flock($lock, LOCK_UN); responder(400, ['error' => $e]); }
+    // Solo vuelven los registros. Configuración, metas y correlativos siguen como están: así un código ya usado no se repite.
+    $actual = leerActual(); $hoy = $actual->data ? get_object_vars($actual->data) : []; $nuevo = new stdClass();
+    $lista = function ($v) { return is_array($v) && (!$v || almEsColeccion($v)); };
+    foreach ($hoy as $k => $v) $nuevo->$k = !$lista($v) ? $v : (isset($datos->$k) && $lista($datos->$k) ? $datos->$k : []);
+    foreach (get_object_vars($datos) as $k => $v) if (!isset($nuevo->$k) && ($lista($v) || !$hoy)) $nuevo->$k = $v;
+    $cuando = date('d-m-Y H:i', filemtime("$DIR_DATOS/historial/$id.db"));
+    if (almRespaldoCrear($PDO, $DIR_DATOS, 'previo') === '') { flock($lock, LOCK_UN); responder(500, ['error' => 'No se pudo guardar el estado actual, así que no se restauró nada. Revisa el espacio en el servidor.']); }
+    $err = escribirDatos($nuevo, (int) $actual->rev + 1, (int) round(microtime(true) * 1000), 'respaldo');
+    flock($lock, LOCK_UN);
+    if ($err) responder(500, ['error' => $err]);
+    ctaEvento($CTA, null, $YO->id, 'respaldo restaurado', "el del $cuando", $ipCliente);
+    ctaAvisoGerencia($CTA, null, $YO->id, "Se restauró el respaldo del $cuando: la cartera volvió a como estaba en ese momento.");
+    responder(200, ['ok' => true, 'respaldos' => almRespaldos($DIR_DATOS)]);
 }
 
 /* ---------- El administrador llega hasta aquí ----------
@@ -1234,7 +1286,7 @@ if ($metodo === 'GET') {
         responder(200, ['almacen' => 'sqlite', 'eliminados' => almEliminados($PDO, 100, function ($t, $d) use ($full) { global $CTX; return permRecupera($CTX, $full, $t, $d); })]);
     }
     if ($accion === 'rev') {   // liviano: sin leer todos los datos
-        responder(200, ['rev' => $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX), 'avisosCuentas' => $AVISOS, 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
+        responder(200, ['rev' => $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX), 'avisosCuentas' => $AVISOS, 'usuarios' => permVista((object) [], $CTX)->users, 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
     }
     $actual = leerActual();
     $ajustes = permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX);

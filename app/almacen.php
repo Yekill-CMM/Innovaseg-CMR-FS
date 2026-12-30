@@ -212,6 +212,39 @@ function almRespaldo($pdo, $dir) {
     $dias = glob($h . '/diario-*.db') ?: []; sort($dias); while (count($dias) > 30) @unlink(array_shift($dias));
 }
 
+/* Respaldos que maneja el administrador: los genera y los restaura por su nombre, pero nada de su contenido sale del
+   servidor. Además de los automáticos (crm- por hora, diario-) están los pedidos a mano (manual-, últimos 20) y el
+   estado anterior a cada restauración (previo-, últimos 10), que permite deshacerla. */
+const ALM_TIPOS_RESPALDO = ['crm' => 'hora', 'diario' => 'dia', 'manual' => 'manual', 'previo' => 'previo'];
+const ALM_TOPE_RESPALDO = ['manual' => 20, 'previo' => 10];
+function almRespaldoCrear($pdo, $dir, $tipo) {   // devuelve el id del respaldo, o '' si falló
+    $h = $dir . '/historial'; if (!is_dir($h)) @mkdir($h, 0750, true);
+    $id = $tipo . '-' . date('Ymd-His'); $n = 1;
+    while (is_file("$h/$id.db")) $id = $tipo . '-' . date('Ymd-His') . '-' . (++$n);
+    try { $pdo->exec('VACUUM INTO ' . $pdo->quote("$h/$id.db")); } catch (Exception $e) { almLog($dir, 'Respaldo fallido: ' . $e->getMessage()); @unlink("$h/$id.db"); return ''; }
+    $l = glob("$h/$tipo-*.db") ?: []; usort($l, function ($a, $b) { return filemtime($a) <=> filemtime($b) ?: strnatcmp($a, $b); });
+    while (count($l) > ALM_TOPE_RESPALDO[$tipo]) @unlink(array_shift($l));
+    return $id;
+}
+function almRespaldos($dir) {
+    $out = [];
+    foreach (glob($dir . '/historial/*.db') ?: [] as $f) if (preg_match('/^(crm|diario|manual|previo)-[0-9-]+$/', basename($f, '.db'), $m))
+        $out[] = ['id' => $m[0], 'tipo' => ALM_TIPOS_RESPALDO[$m[1]], 'en' => date('c', filemtime($f)), 'kb' => (int) ceil(filesize($f) / 1024)];
+    usort($out, function ($a, $b) { return strcmp($b['en'], $a['en']) ?: strnatcmp($b['id'], $a['id']); });
+    return $out;
+}
+// Datos de un respaldo para restaurarlo: [error, data]
+function almRespaldoLeer($dir, $id) {
+    $f = $dir . '/historial/' . $id . '.db';
+    if (!preg_match('/^(crm|diario|manual|previo)-[0-9-]+$/', $id) || !is_file($f)) return ['Ese respaldo ya no existe.', null];
+    try {
+        $b = new PDO('sqlite:' . $f, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY]);
+        if ($b->query('PRAGMA quick_check')->fetchColumn() !== 'ok') return ['Ese respaldo está dañado. No se cambió nada.', null];
+        $d = almLeer($b)->data;
+    } catch (Exception $e) { almLog($dir, "No se pudo leer el respaldo $id: " . $e->getMessage()); return ['No se pudo leer ese respaldo. No se cambió nada.', null]; }
+    return $d && isset($d->companies) ? ['', $d] : ['Ese respaldo está vacío. No se cambió nada.', null];
+}
+
 // Estado para la pantalla (Configuración)
 function almEstado($pdo, $dir) {
     if (!$pdo) {

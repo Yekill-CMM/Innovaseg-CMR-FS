@@ -37,7 +37,7 @@ $ok(!$malos, 'las 11 cuentas comerciales ven exactamente su alcance en prospecto
 $v = permVista($full, $ctx('ad'));
 $ok(array_keys(get_object_vars($v)) === ['users', 'currentUser'] && permAjustesVista($full->config, $ctx('ad')) === null, 'el administrador no recibe nada comercial: ni empresas, ni contactos, ni configuración');
 $f = function ($id) use ($ctx) { return implode(',', array_keys($ctx($id)->puede)); };
-$ok($f('ad') === 'cuentas' && $f('g1') === 'traspaso,config,datos,carga,bajas,avisos,base' && $f('sN') === '' && $f('eN1') === '', 'funciones reservadas: cuentas al administrador, el resto al gerente');
+$ok($f('ad') === 'cuentas,respaldos' && $f('g1') === 'traspaso,config,datos,carga,bajas,avisos,base' && $f('sN') === '' && $f('eN1') === '', 'funciones reservadas: cuentas y respaldos al administrador, el resto al gerente');
 $ok(!array_filter(PERM_FUNCIONES, function ($r) { return !$r; }), 'ninguna función queda sin responsable');
 $mixto = function ($id) use ($DIR) { foreach ($DIR as $u) if ($u->id === $id) { $u = clone $u; $u->admin = true; return permCtx($u, $DIR); } };
 $ok(isset($mixto('g1')->puede['cuentas'], $mixto('g1')->puede['config']) && array_keys($mixto('eN1')->puede) === ['cuentas'] && json_encode(permVista($full, $mixto('eN1'))->opps) === json_encode(permVista($full, $ctx('eN1'))->opps), 'la marca «También administra las cuentas» suma solo eso: no amplía lo que la persona ve');
