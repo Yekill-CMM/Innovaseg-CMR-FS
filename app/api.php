@@ -1035,12 +1035,21 @@ function ponerCookie($valor, $hasta) {
 $tokenSesion = isset($_COOKIE['crm_sesion']) ? (string) $_COOKIE['crm_sesion'] : '';
 $agenteNav = isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
 
+// Cuerpo de la petición. La pantalla lo manda comprimido (cabecera X-CRM-Gzip) en todos sus POST, también al entrar.
+function cuerpoPeticion() {
+    $entrada = (string) file_get_contents('php://input');
+    if (!isset($_SERVER['HTTP_X_CRM_GZIP']) || $_SERVER['HTTP_X_CRM_GZIP'] !== '1') return $entrada;
+    $entrada = function_exists('gzdecode') ? @gzdecode($entrada) : false;
+    if ($entrada === false) responder(400, ['error' => 'No se pudieron descomprimir los datos (falta zlib en el PHP del hosting).']);
+    return $entrada;
+}
+
 /* ---------- Ingreso y salida ----------
    POST ?accion=entrar  {usuario, clave} | {desafio, nueva_clave} | {desafio, codigo}  (ver ctaEntrar)
    POST ?accion=salir   cierra la sesión de este navegador */
 if ($accion === 'entrar') {
     if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
-    $in = json_decode((string) file_get_contents('php://input'));
+    $in = json_decode(cuerpoPeticion());
     [$cod, $cuerpo, $tok] = ctaEntrar($CTA, $in, $ipCliente, $agenteNav);
     if ($cod === 401 && $origen !== 'local') { registrarFallo($INTENTOS, $CABECERA, $ipCliente); usleep(300000); }
     if ($tok) ponerCookie($tok, time() + (int) (ctaHorasSesion() * 3600));
@@ -1072,7 +1081,7 @@ if ($accion === 'sesion') responder(200, ['usuario' => $YO]);
 // Cambiar la propia clave: pide la actual. Cierra las otras sesiones de la persona.
 if ($accion === 'cambiar-clave') {
     if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
-    $in = json_decode((string) file_get_contents('php://input'));
+    $in = json_decode(cuerpoPeticion());
     if (!is_object($in) || !password_verify(isset($in->actual) ? (string) $in->actual : '', $fila['clave_hash'])) { usleep(300000); responder(400, ['error' => 'La clave actual no es correcta.']); }
     if (password_verify(isset($in->nueva) ? (string) $in->nueva : '', $fila['clave_hash'])) responder(400, ['error' => 'La clave nueva debe ser distinta de la actual.']);
     $e = ctaCambiarClave($CTA, $YO->id, isset($in->nueva) ? (string) $in->nueva : '');
@@ -1098,7 +1107,7 @@ if ($accion === 'usuarios') {
         responder(200, ['usuarios' => $out, 'roles' => CTA_ETIQUETAS, 'claveInicial' => ctaInicialHash($CTA) !== '']);
     }
     if ($metodo !== 'POST') responder(405, ['error' => 'Método no permitido.']);
-    $in = json_decode((string) file_get_contents('php://input'));
+    $in = json_decode(cuerpoPeticion());
     $op = is_object($in) && isset($in->op) ? (string) $in->op : '';
     $id = is_object($in) && isset($in->id) ? (string) $in->id : '';
     if ($op === 'crear') {
@@ -1219,12 +1228,7 @@ if ($metodo === 'GET') {
 
 /* ---------- Escritura ---------- */
 if ($metodo === 'POST') {
-    $entrada = file_get_contents('php://input');
-    if (isset($_SERVER['HTTP_X_CRM_GZIP']) && $_SERVER['HTTP_X_CRM_GZIP'] === '1') {
-        $entrada = function_exists('gzdecode') ? @gzdecode($entrada) : false;
-        if ($entrada === false) responder(400, ['error' => 'No se pudieron descomprimir los datos (falta zlib en el PHP del hosting).']);
-    }
-    $cuerpo = json_decode($entrada);
+    $cuerpo = json_decode(cuerpoPeticion());
 
     // Cambios acotados del agente: se aplican sobre lo que ve su cuenta y pasan por los mismos permisos
     if ($accion === 'agente-escribir') {

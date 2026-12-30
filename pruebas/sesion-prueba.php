@@ -20,9 +20,10 @@ function pruebaCuentas($datos, $lista) {
 
 function pruebaHttp($port) {
     return function ($m, $q, $body = null, $cookie = '', $cab = []) use ($port) {
-        $h = array_merge(['Content-Type: application/json', 'X-CRM: 1'], $cookie ? ['Cookie: crm_sesion=' . $cookie] : [], $cab);
+        // Con cuerpo, va comprimido igual que desde el navegador (gzipBody en index.html)
+        $h = array_merge($body === null ? ['Content-Type: application/json', 'X-CRM: 1'] : ['Content-Type: application/octet-stream', 'X-CRM: 1', 'X-CRM-Gzip: 1'], $cookie ? ['Cookie: crm_sesion=' . $cookie] : [], $cab);
         $ctx = stream_context_create(['http' => ['method' => $m, 'header' => implode("\r\n", $h),
-            'content' => $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE), 'ignore_errors' => true, 'timeout' => 30]]);
+            'content' => $body === null ? '' : gzencode(json_encode($body, JSON_UNESCAPED_UNICODE)), 'ignore_errors' => true, 'timeout' => 30]]);
         $r = file_get_contents("http://127.0.0.1:$port/api.php$q", false, $ctx);
         preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0], $mm);
         $set = '';
