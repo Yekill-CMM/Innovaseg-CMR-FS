@@ -307,6 +307,9 @@ nav.bottom{display:none}
 /* Activar el segundo factor: en el celular no se puede escanear la propia pantalla; va un botón en vez del QR */
 .solo-cel{display:none}
 @media (pointer:coarse) and (max-width:600px){.solo-pc{display:none}.solo-cel{display:block}}
+/* El administrador solo lleva las cuentas: sin búsqueda, registro de actividades ni navegación comercial */
+body.solo-cuentas .search,body.solo-cuentas .add-btn,body.solo-cuentas nav.bottom{display:none}
+body.solo-cuentas #userChip{margin-left:auto}
 </style>
 </head>
 <body>
@@ -1025,7 +1028,9 @@ async function connectServer(){
  if(r.status===503){STORE.mode='navegador';render();toast(esc(r.j.error||'Falta configurar el servidor.'));return}
  if(r.status===429){STORE.mode='clave';render();pedirEntrada(r.j.error||'Demasiados intentos. Espera unos minutos.');return}
  if(r.status!==200){STORE.motivo=r.status===403&&r.j&&r.j.error?r.j.error:'El servidor respondió con un error ('+r.status+'). No registres nada hasta que vuelva la conexión.';STORE.mode='navegador';render();return}
+ if(r.j.yo&&r.j.yo.role==='admin')return entrarSoloCuentas(r.j.yo);
  STORE.mode='servidor';STORE.ready=true;STORE.rev=Number(r.j.rev)||0;STORE.almacen=r.j.almacen||null;STORE.remoteHas=!!r.j.data;
+ SES.avisos=r.j.avisosCuentas||[];
  if(r.j.yo)aplicarSesion(r.j.yo,r.j.usuarios);
  STORE.base=r.j.data?clon(r.j.data):null;
  if(reconcile(r.j.data,flushServer,'el servidor',STORE.rev)==='adopt'){adoptRemote({data:r.j.data});closeDrawer();avisoPrevio()}
@@ -1122,6 +1127,7 @@ function flushServer(modo){
 async function refreshFromServer(forzar){
  try{const r=await api('GET','?accion=rev');if(r.status===401&&STORE.mode==='servidor'){STORE.mode='clave';STORE.ready=false;render();pedirEntrada('Tu sesión terminó. Vuelve a entrar.');return}
   if(r.status!==200||!r.j)return;if(r.j.almacen)STORE.almacen=r.j.almacen;
+  if(r.j.avisosCuentas&&JSON.stringify(r.j.avisosCuentas)!==JSON.stringify(SES.avisos)){SES.avisos=r.j.avisosCuentas;render()}
   if(r.j.ajustes&&syncAjustes(r.j.ajustes))render();
   if(forzar===true||(Number(r.j.rev)||0)>(STORE.rev||0)){await STORE.queue;if(STORE.timer)return;const f=await api('GET','?accion=leer');if(f.status!==200||!f.j||!f.j.data)return;STORE.rev=Number(f.j.rev)||0;if(STORE.base)tomarServidor(f.j.data,STORE.base);else adoptRemote({data:f.j.data});if(f.j.yo)aplicarSesion(f.j.yo,f.j.usuarios);render();if(forzar!==true)toast('Datos actualizados con los cambios hechos por otra persona o en otro dispositivo.')}}catch(e){}
 }
@@ -1265,7 +1271,10 @@ function qrSvg(texto,titulo){
 /* ---------- Cuentas por persona ----------
    Entrar: usuario y clave → (clave propia si la actual es temporal) → código de 6 dígitos de la aplicación de
    autenticación (la primera vez se activa con el QR o la clave secreta que entrega el servidor). */
-const SES={yo:null,desafio:'',cuentas:null,inicial:false};
+const SES={yo:null,desafio:'',cuentas:null,inicial:false,avisos:[]};
+// Avisos al gerente cuando alguien crea, cambia o reinicia una cuenta de gerente: quedan arriba hasta marcarlos como leídos
+function avisosCuentas(){const L=enSesion()?SES.avisos||[]:[];if(!L.length)return '';
+ return `<div class="warnbox warn" role="status" data-avisos-cuentas style="margin:0 0 14px"><strong>Cambios en cuentas de gerente</strong><ul style="margin:6px 0 8px;padding-left:18px">${L.map(a=>`<li>${esc(a.texto)} ${a.por?'Lo hizo '+esc(a.por):'Se hizo desde el servidor'}, ${esc(new Date(a.en).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}))}.</li>`).join('')}</ul>Una cuenta de gerente ve toda la cartera. Si no reconoces alguno, revísalo con quien administra las cuentas. <button class="btn sm" data-action="avisosVistos">Entendido</button></div>`}
 const primerNombre=n=>String(n||'').split(' ')[0];
 function pedirEntrada(msg){
  SES.desafio='';
@@ -1301,6 +1310,14 @@ function aplicarSesion(yo,usuarios){
  if(Array.isArray(usuarios)&&usuarios.length)S.users=usuarios;
  S.currentUser=yo.id;
 }
+// Administrador: el servidor no le manda datos comerciales. Se borra la copia que haya en este navegador (por ejemplo, de cuando sí los veía)
+function entrarSoloCuentas(yo){
+ if(STORE.timer){clearTimeout(STORE.timer);STORE.timer=null}
+ try{LOCALES().forEach(k=>localStorage.removeItem(k));localStorage.removeItem(AJ_KEY);localStorage.setItem(KEY+'-usuario',yo.id)}catch(e){}
+ STORE.mode='servidor';STORE.ready=true;STORE.rev=0;STORE.almacen=null;STORE.base=null;STORE.remoteHas=false;STORE.fromLocal=false;
+ SES.yo=yo;SES.cuentas=null;S=Object.assign(cleanSeed(),{plans:[],users:[yo],currentUser:yo.id});AJUSTES=null;
+ closeDrawer();render();
+}
 async function salir(){
  if(STORE.timer){clearTimeout(STORE.timer);flushRemote()}
  await STORE.queue;
@@ -1318,30 +1335,35 @@ function formMiClave(){
  openModal(`<h1 style="font-size:20px">Cambiar mi clave</h1><form data-form="miClave" style="margin-top:12px"><div class="fgrid"><label class="f full">Clave actual<input type="password" name="actual" required autocomplete="current-password"></label><label class="f full">Clave nueva<input type="password" name="nueva" required minlength="10" autocomplete="new-password"></label><label class="f full">Repítela<input type="password" name="repetir" required minlength="10" autocomplete="new-password"></label></div>
  <p class="sm muted">Al menos 10 caracteres, con letras y números. Se cierran tus sesiones en otros dispositivos.</p><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Cambiar</button></div></form>`);
 }
-/* Administración de cuentas (solo administrador) */
+/* Administración de cuentas (función «cuentas») */
 const ROLES_CTA=[['ejecutivo','Ejecutivo comercial'],['subgerente','Subgerente comercial'],['gerente','Gerente comercial'],['admin','Administrador']];
-async function cargarCuentas(){SES.cuentas='cargando';let r;try{r=await api('GET','?accion=usuarios')}catch(e){r={status:0,j:null}}if(r.status===200&&r.j)SES.inicial=!!r.j.claveInicial;SES.cuentas=r.status===200&&r.j?r.j.usuarios:{error:(r.j&&r.j.error)||'No se pudo leer la lista de cuentas.'};if(currentView()==='config')render()}
+async function cargarCuentas(){SES.cuentas='cargando';let r;try{r=await api('GET','?accion=usuarios')}catch(e){r={status:0,j:null}}if(r.status===200&&r.j)SES.inicial=!!r.j.claveInicial;SES.cuentas=r.status===200&&r.j?r.j.usuarios:{error:(r.j&&r.j.error)||'No se pudo leer la lista de cuentas.'};if(soloCuentas()||currentView()==='config')render()}
 function seccionCuentas(){
- if(STORE.mode!=='servidor'||!esAdmin())return '';
+ if(STORE.mode!=='servidor'||!puede('cuentas'))return '';
  if(SES.cuentas===null){setTimeout(cargarCuentas,0);return '<div class="section"><h2>Usuarios y equipos</h2><p class="muted sm">Cargando…</p></div>'}
  if(SES.cuentas==='cargando')return '<div class="section"><h2>Usuarios y equipos</h2><p class="muted sm">Cargando…</p></div>';
  if(!Array.isArray(SES.cuentas))return `<div class="section"><h2>Usuarios y equipos</h2><p class="err">${esc(SES.cuentas.error)}</p></div>`;
- const L=SES.cuentas;const estado=u=>!u.activo?'<span class="b">Desactivada</span>':u.bloqueada?'<span class="b b-bad">Bloqueada</span>':u.claveTemporal?'<span class="b b-warn">Clave temporal</span>':!u.segundoFactor?'<span class="b b-warn">Sin segundo factor</span>':'<span class="b b-ok">Activa</span>';
- return `<div class="section"><h2>Usuarios y equipos</h2><p class="muted sm" style="margin:0 0 8px">Cada persona entra con su usuario, su clave y un código de su aplicación de autenticación. Ve lo suyo; el subgerente, además, lo de su equipo; el gerente y el administrador, todo.</p>
+ const T=SES.cuentas,F=UI.ctaFiltro||'';const estado=u=>!u.activo?'<span class="b">Desactivada</span>':u.bloqueada?'<span class="b b-bad">Bloqueada</span>':u.claveTemporal?'<span class="b b-warn">Clave temporal</span>':!u.segundoFactor?'<span class="b b-warn">Sin segundo factor</span>':'<span class="b b-ok">Activa</span>';
+ const G=[['activas','Activas',u=>u.activo],['nunca','Nunca han entrado',u=>u.activo&&!u.ultimoIngreso],['bloqueadas','Bloqueadas',u=>u.activo&&u.bloqueada],['desactivadas','Desactivadas',u=>!u.activo]];
+ const g=G.find(x=>x[0]===F),L=g?T.filter(g[2]):T;
+ return `<div class="kpis" data-cta-resumen>${G.map(([k,l,f])=>{const n=T.filter(f).length;return `<button class="kpi" data-action="ctaFiltro" data-v="${k}" aria-pressed="${k===F}" style="font:inherit;text-align:left;cursor:pointer;color:inherit;border-width:0 1px 0 0;background:${k===F?'var(--surface-2)':'none'}"><div class="l">${l}</div><div class="v${n&&k==='bloqueadas'?' bad':n&&k==='nunca'?' warn':''}">${n}</div><div class="h">${k===F?'Ver todas':'Ver solo estas'}</div></button>`}).join('')}</div>
+ <div class="section"><h2>Usuarios y equipos</h2><p class="muted sm" style="margin:0 0 8px">Cada persona entra con su usuario, su clave y un código de su aplicación de autenticación. Ve lo suyo; el subgerente, además, lo de su equipo; el gerente, todo. El administrador solo lleva las cuentas: no ve información comercial.</p>
  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Equipo</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>
- ${L.map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.usuario)}</td><td>${esc(u.roleLabel)}</td><td>${esc(u.equipo||'—')}</td><td>${estado(u)}</td><td>${u.ultimoIngreso?esc(new Date(u.ultimoIngreso).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})):'—'}</td>
- <td style="white-space:nowrap"><button class="btn sm" data-action="ctaEditar" data-id="${esc(u.id)}">Editar</button> <button class="btn sm" data-action="ctaClave" data-id="${esc(u.id)}">Reiniciar clave</button> <button class="btn sm" data-action="ctaFactor" data-id="${esc(u.id)}">Reiniciar 2.º factor</button></td></tr>`).join('')}
- </tbody></table></div><div class="d-actions" style="margin-top:8px"><button class="btn pri" data-action="ctaNueva">Nueva cuenta</button><button class="btn" data-action="ctaTraspaso">Traspasar cartera</button><button class="btn" data-action="ctaInicial">Clave inicial común</button></div>
+ ${L.map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.usuario)}</td><td>${esc(u.roleLabel)}</td><td>${esc(u.equipo||'—')}</td><td>${estado(u)}</td><td>${u.ultimoIngreso?esc(new Date(u.ultimoIngreso).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})):'Nunca'}</td>
+ <td style="white-space:nowrap"><button class="btn sm" data-action="ctaEditar" data-id="${esc(u.id)}">Editar</button> <button class="btn sm" data-action="ctaClave" data-id="${esc(u.id)}">Reiniciar clave</button> <button class="btn sm" data-action="ctaFactor" data-id="${esc(u.id)}">Reiniciar 2.º factor</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted">Ninguna cuenta en este grupo.</td></tr>'}
+ </tbody></table></div><div class="d-actions" style="margin-top:8px"><button class="btn pri" data-action="ctaNueva">Nueva cuenta</button><button class="btn" data-action="ctaInicial">Clave inicial común</button></div>
  <p class="muted sm" style="margin:8px 0 0">${SES.inicial?'Clave inicial común activa: las cuentas nuevas y las reiniciadas parten con ella, y cada persona la cambia en su primer ingreso.':'Sin clave inicial común: cada cuenta nueva recibe su propia clave temporal.'}</p></div>`;
 }
+function seccionTraspaso(){return STORE.mode==='servidor'&&puede('traspaso')?`<div class="section"><h2>Traspasar cartera</h2><p class="muted sm" style="margin:0 0 8px">Cuando alguien se va o cambia de equipo: lo que tiene abierto pasa a otra persona.</p><div class="d-actions"><button class="btn" data-action="ctaTraspaso">Traspasar cartera</button></div></div>`:''}
 function formCuenta(u){
+ const yo=!!u&&u.id===(SES.yo||{}).id,fijo=yo?' disabled':'';
  const eq=[...new Set((Array.isArray(SES.cuentas)?SES.cuentas:[]).map(x=>x.equipo).filter(Boolean))];
  openModal(`<h1 style="font-size:20px">${u?'Editar cuenta':'Nueva cuenta'}</h1><form data-form="${u?'ctaEditar':'ctaCrear'}" data-id="${u?esc(u.id):''}" style="margin-top:12px"><div class="fgrid">
  <label class="f full">Nombre<input name="nombre" required value="${u?esc(u.name):''}"></label>
  ${u?'':'<label class="f full">Usuario (con él entra; por ejemplo, su correo)<input name="usuario" required autocapitalize="none" spellcheck="false"></label>'}
- <label class="f">Rol<select name="rol">${opt(ROLES_CTA,u?u.role:'ejecutivo')}</select></label>
- <label class="f">Equipo (subgerencia)<input name="equipo" list="equiposCta" value="${u?esc(u.equipo||''):''}"><span class="hint">Solo subgerentes y ejecutivos.</span></label><datalist id="equiposCta">${eq.map(e=>`<option value="${esc(e)}">`).join('')}</datalist>
- <label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" class="chk" name="admin" ${u&&u.admin?'checked':''}> También administra el sistema (cuentas y configuración)</label>
+ <label class="f">Rol<select name="rol"${fijo}>${opt(ROLES_CTA,u?u.role:'ejecutivo')}</select>${yo?'<span class="hint">Tu propio rol lo cambia otra persona que administre las cuentas.</span>':''}</label>
+ <label class="f">Equipo (subgerencia)<input name="equipo"${fijo} list="equiposCta" value="${u?esc(u.equipo||''):''}"><span class="hint">Solo subgerentes y ejecutivos.</span></label><datalist id="equiposCta">${eq.map(e=>`<option value="${esc(e)}">`).join('')}</datalist>
+ <label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" class="chk" name="admin" ${u&&u.admin?'checked':''}> También administra las cuentas</label>
  ${u?`<label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" class="chk" name="activo" ${u.activo?'checked':''}> Cuenta activa</label>`:''}
  </div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">${u?'Guardar':'Crear cuenta'}</button></div></form>`);
 }
@@ -1382,10 +1404,14 @@ const UI={repFactYear:null,repFactState:'',repConvYear:'',repTab:'opps',prGran:'
 let CUR=null;
 
 const me=()=>byId(S.users,S.currentUser)||{id:S.currentUser,name:'',role:'ejecutivo',roleLabel:''};
-// Roles: gerente y administrador ven todo; el subgerente, lo suyo y lo de su equipo; el ejecutivo, lo suyo.
+// Roles: el gerente ve todo; el subgerente, lo suyo y lo de su equipo; el ejecutivo, lo suyo; el administrador, solo las cuentas.
 // El servidor aplica estas reglas (lo que no corresponde no llega); aquí solo deciden qué se muestra y qué se ofrece.
-const esAdmin=()=>{const u=me();return u.role==='admin'||!!u.admin};
-const esTodo=()=>{const u=me();return u.role==='gerente'||esAdmin()};
+// Las funciones reservadas (configuración, bajas, traspaso…) las define PERM_FUNCIONES en permisos.php y llegan en yo.puede.
+// Sin servidor (archivo suelto o demo) no hay cuentas: quien lo usa es el dueño de esos datos y puede todo lo del gerente.
+const enSesion=()=>STORE.mode==='servidor'&&!!SES.yo;
+const soloCuentas=()=>enSesion()&&SES.yo.role==='admin';
+const puede=f=>enSesion()?(SES.yo.puede||[]).includes(f):['admin','gerente'].includes(me().role);
+const esTodo=()=>me().role==='gerente'||(!enSesion()&&me().role==='admin');
 const equipoDe=()=>{const u=me();if(esTodo())return null;if(u.role==='subgerente'&&u.equipo)return new Set(S.users.filter(x=>x.equipo===u.equipo).map(x=>x.id).concat(u.id));return new Set([u.id])};
 const seesAll=()=>esTodo()||me().role==='subgerente';
 const ownerOf=x=>x.ownerId||x.assigneeId;
@@ -1393,7 +1419,7 @@ const ownerOf=x=>x.ownerId||x.assigneeId;
 // 'eq:<equipo>' = una subgerencia; 'u:<id>' = una persona. Solo achica lo que el rol ya ve (el servidor no manda lo
 // demás): nunca lo amplía. El ejecutivo no tiene selector.
 function alcanceOpts(){const u=me(),e=equipoDe();if(e&&e.size<2)return [];
- const per=S.users.filter(x=>x.activo!==false&&x.role!=='admin'&&x.role!=='gerente'&&!x.admin&&(!e||e.has(x.id)));
+ const per=S.users.filter(x=>x.activo!==false&&x.role!=='admin'&&x.role!=='gerente'&&(!e||e.has(x.id)));
  const o=[['',e?'Subgerencia '+(u.equipo||'')+' completa':'Toda la gerencia']];
  if(e)o.push(['yo','Mi cartera']);else [...new Set(per.map(x=>x.equipo).filter(Boolean))].sort().forEach(q=>o.push(['eq:'+q,'Subgerencia '+q]));
  per.filter(x=>!e||x.id!==u.id).sort((a,b)=>(a.equipo||'').localeCompare(b.equipo||'')||(a.role==='subgerente'?0:1)-(b.role==='subgerente'?0:1)||a.name.localeCompare(b.name)).forEach(x=>o.push(['u:'+x.id,x.name+(!e&&x.equipo?' · '+x.equipo:'')]));
@@ -1407,8 +1433,8 @@ const alcanceSel=()=>{const o=alcanceOpts();return o.length?`<select data-filter
 const enAlcance=id=>{const e=alcanceSet();return !e||e.has(id)};
 const mine=a=>{const e=alcanceSet();return e?a.filter(x=>e.has(ownerOf(x))):a};
 const canEdit=x=>{const e=equipoDe();return !e||e.has(ownerOf(x))};
-// Personas a las que se puede asignar algo: el ejecutivo, a sí mismo; el subgerente, a su equipo; gerente y administrador, a cualquiera activo
-const asignables=()=>{const e=equipoDe();return S.users.filter(u=>u.activo!==false&&(!e||e.has(u.id)))};
+// Personas a las que se puede asignar algo: el ejecutivo, a sí mismo; el subgerente, a su equipo; el gerente, a cualquiera activo. Nunca a un administrador
+const asignables=()=>{const e=equipoDe();return S.users.filter(u=>u.activo!==false&&!(enSesion()&&u.role==='admin')&&(!e||e.has(u.id)))};
 const uname=id=>byId(S.users,id)?.name||'—';
 const cname=id=>{const c=byId(S.companies,id);return c?(c.tradeName||c.legalName):'—'};
 const ctname=id=>{const k=byId(S.contacts,id);return k?k.firstName+' '+k.lastName:'—'};
@@ -1683,7 +1709,14 @@ function renderSinSesion(){
  const sel=$('#userSel'),chip=$('#userChip');sel.hidden=true;sel.innerHTML='';if(chip)chip.hidden=true;
  $('#main').innerHTML='<div class="card" style="max-width:520px;margin:48px auto;padding:22px"><h1 style="font-size:20px;margin:0 0 6px">CRM FS</h1><p class="sm muted" style="margin:0 0 14px">Entra con tu usuario para ver tu cartera.</p><button class="btn pri" data-action="askKey">Entrar</button></div>';
  closeDrawer();avisoConexion()}
-function render(){if(STORE.mode==='clave'){renderSinSesion();return}runAutomations();const rv=$('#crmRev');if(rv&&!rv.textContent){rv.textContent='rev. '+CRM_REV.n;rv.title='Revisión '+CRM_REV.n+' del '+fmtDate(CRM_REV.fecha)}const v=currentView();renderNav(v);const kA=$('#main .kanban.fija'),kP=kA&&render._v===v?[kA.scrollLeft,kA.scrollTop]:null;render._v=v;$('#main').innerHTML=VIEWS[v]();altoKanban();const kN=$('#main .kanban.fija');if(kN&&kP){kN.scrollLeft=kP[0];kN.scrollTop=kP[1]}if(CUR)refreshDrawer();joanCtxAct();avisoConexion()}
+// Cuenta de administrador: una sola pantalla, con las cuentas y la suya
+function renderSoloCuentas(){
+ const sel=$('#userSel'),chip=$('#userChip');sel.hidden=true;sel.innerHTML='';if(chip){chip.hidden=false;chip.textContent=me().name;chip.title=(me().roleLabel||'')+' · Mi cuenta'}
+ $('#side').innerHTML=`<a href="#cuentas" class="active"><span>Usuarios y equipos</span></a><div class="mobile-user"><button class="btn" style="width:100%" data-action="miCuenta">${esc(me().name)} · ${esc(me().roleLabel||'')}</button></div>`;
+ $('#main').innerHTML=`<div class="page-h"><div><h1>Cuentas</h1><p class="sub">Quién entra al CRM, con qué rol y en qué equipo. La información comercial y la configuración las lleva el gerente.</p></div></div>
+ ${seccionCuentas()}<div class="section"><h2>Mi cuenta</h2><p class="sm">${esc(me().name)} · ${esc(me().roleLabel||'')}</p><div class="d-actions"><button class="btn" data-action="miClave">Cambiar mi clave</button><button class="btn danger" data-action="salir">Cerrar sesión</button></div></div>`;
+ closeDrawer();avisoConexion()}
+function render(){const solo=soloCuentas();document.body.classList.toggle('solo-cuentas',solo);if(STORE.mode==='clave'){renderSinSesion();return}if(solo){renderSoloCuentas();return}runAutomations();const rv=$('#crmRev');if(rv&&!rv.textContent){rv.textContent='rev. '+CRM_REV.n;rv.title='Revisión '+CRM_REV.n+' del '+fmtDate(CRM_REV.fecha)}const v=currentView();renderNav(v);const kA=$('#main .kanban.fija'),kP=kA&&render._v===v?[kA.scrollLeft,kA.scrollTop]:null;render._v=v;$('#main').innerHTML=avisosCuentas()+VIEWS[v]();altoKanban();const kN=$('#main .kanban.fija');if(kN&&kP){kN.scrollLeft=kP[0];kN.scrollTop=kP[1]}if(CUR)refreshDrawer();joanCtxAct();avisoConexion()}
 function toast(msg){const t=$('#toast');t.innerHTML=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,4200)}
 function openDrawer(html){$('#drawerLayer').innerHTML=`<div class="overlay" data-action="closeDrawer"></div><aside class="drawer" role="dialog" aria-modal="true">${html}</aside>`}
 function closeDrawer(){$('#drawerLayer').innerHTML='';CUR=null;joanCtxAct()}
@@ -1714,7 +1747,7 @@ function timeline(acts){if(!acts.length)return emptyMsg('Sin actividades registr
 // (tipo, fecha, descripción, resultado y próxima acción) se actualiza después. Lo anterior queda en a.hist y en la
 // auditoría, y la tarea de seguimiento se corre con la actividad en vez de duplicarse.
 // Quién edita (el servidor lo vuelve a revisar en permisos.php): el autor, el dueño del registro al que está ligada
-// y quienes tienen a cualquiera de los dos en su alcance (subgerente de su equipo, gerente y administrador).
+// y quienes tienen a cualquiera de los dos en su alcance (subgerente de su equipo, gerente).
 function actRegistro(a){if(a.entityType==='opp')return byId(S.opps,a.entityId);if(a.entityType==='lead')return byId(S.leads,a.entityId);if(a.entityType==='offer'){const f=byId(S.offers,a.entityId);return f&&(f.ownerId?f:byId(S.opps,f.oppId))}return null}
 function puedeEditarAct(a){if(!a||isSysAct(a))return false;const e=equipoDe();if(!e)return true;if(e.has(a.userId))return true;const r=actRegistro(a);return !!r&&e.has(ownerOf(r))}
 function actHistLinea(a){const h=a.hist||[];if(!h.length)return '';const u=h[h.length-1];const quien=u.by?(byId(S.users,u.by)?uname(u.by):u.by):'';
@@ -2445,11 +2478,12 @@ function viewReportsOpps(){
 }
 
 /* ============ VISTA: CONFIGURACIÓN ============ */
+const conMeta=u=>u.role!=='gerente'&&!(enSesion()&&u.role==='admin');   // a quién se le fija meta mensual
 function viewConfig(){
- const R=S.config;const admin=esAdmin();const sesion=STORE.mode==='servidor'&&SES.yo;
- return `<div class="page-h"><div><h1>Configuración</h1><p class="sub">Reglas del motor de alertas, indicadores económicos y metas. ${admin?'':'Solo el administrador puede modificarlas.'}</p><p class="muted sm" style="margin:4px 0 0">CRM Comercial, revisión ${CRM_REV.n} del ${fmtDate(CRM_REV.fecha)}: ${esc(CRM_REV.nota)}.</p></div></div>
+ const R=S.config;const admin=puede('config');const sesion=STORE.mode==='servidor'&&SES.yo;
+ return `<div class="page-h"><div><h1>Configuración</h1><p class="sub">Reglas del motor de alertas, indicadores económicos y metas. ${admin?'':'Solo el gerente puede modificarlas.'}</p><p class="muted sm" style="margin:4px 0 0">CRM Comercial, revisión ${CRM_REV.n} del ${fmtDate(CRM_REV.fecha)}: ${esc(CRM_REV.nota)}.</p></div></div>
  ${sesion?`<div class="section" style="margin-top:0"><h2>Mi cuenta</h2><p class="sm">${esc(me().name)} · ${esc(me().roleLabel||'')}${me().equipo?' · equipo '+esc(me().equipo):''}</p><div class="d-actions"><button class="btn" data-action="miClave">Cambiar mi clave</button><button class="btn danger" data-action="salir">Cerrar sesión</button></div></div>`:''}
- ${seccionCuentas()}
+ ${seccionCuentas()}${seccionTraspaso()}
  ${cargaSection()}${listasSection()}
  <form data-form="config"><fieldset ${admin?'':'disabled'}>
  <div class="section" style="margin-top:0"><h2>Seguimiento de ofertas entregadas (Upside): días desde la entrega o el último seguimiento</h2><div class="fgrid"><label class="f">Recordatorio<input type="number" min="1" name="f_remind" value="${R.followup.remind}"></label><label class="f">Alerta amarilla<input type="number" min="1" name="f_yellow" value="${R.followup.yellow}"></label><label class="f">Alerta roja<input type="number" min="1" name="f_red" value="${R.followup.red}"></label><label class="f">Aviso de vencimiento de oferta<input type="number" min="1" name="offerExpiry" value="${R.offerExpiry}"></label></div></div>
@@ -2465,7 +2499,7 @@ function viewConfig(){
  <div class="section"><h2>Meta de facturación por año</h2><p class="muted sm" style="margin:0 0 8px">Importa el Excel de presupuesto (hoja con «MI META DE VENTA AAAA»): carga la meta de cada mes por línea de negocio y la meta de margen. Los meses sin meta importada usan la meta mensual de abajo.</p>
   ${Object.keys(R.metas||{}).sort().map(y=>{const m=metaPres(y);if(!m)return '';return `<div class="row-item"><span class="ri-main"><strong>Meta ${esc(y)}: ${mm(metaPresTotal(y))}</strong><span class="muted sm">${META_LINEAS.filter(([k])=>m.venta[k]).map(([k])=>esc(k)+' '+mm(sum(m.venta[k]))).join(' · ')}${m.fuente?' · desde '+esc(m.fuente):''}${m.importado?' el '+fmtDate(m.importado):''}</span></span>${admin?`<span class="ri-right"><button type="button" class="btn sm danger" data-action="metaBorrar" data-y="${esc(y)}">Quitar</button></span>`:''}</div>`}).join('')||'<p class="muted sm">Sin metas importadas.</p>'}
   ${admin?'<label class="btn" style="cursor:pointer;margin-top:8px">Importar meta desde Excel de presupuesto<input type="file" accept=".xlsx" data-meta hidden></label>':''}</div>
- <div class="section"><h2>Indicadores y metas mensuales</h2><div class="fgrid"><label class="f">Valor UF (CLP)<input type="number" step="any" name="uf" value="${R.uf}"><span class="hint">En producción se actualiza a diario de forma automática.</span></label><label class="f">Valor USD (CLP)<input type="number" step="any" name="usd" value="${R.usd}"></label>${`<label class="f">La meta se mide por<select name="metaBase"><option value="factura"${(R.metaBase||'factura')==='factura'?' selected':''}>Factura: neto facturado, por fecha de emisión</option><option value="booking"${R.metaBase==='booking'?' selected':''}>Booking: TCV adjudicado, por fecha de cierre</option></select><span class="hint">Con factura, un Booking de un año anterior facturado este año suma a la meta de este año.</span></label>`+S.users.filter(u=>u.role!=='gerente').map(u=>`<label class="f">Meta mensual ${esc(u.name)} (CLP)<input type="number" step="any" name="t_${u.id}" value="${R.targets[u.id]||0}"></label>`).join('')}</div></div>
+ <div class="section"><h2>Indicadores y metas mensuales</h2><div class="fgrid"><label class="f">Valor UF (CLP)<input type="number" step="any" name="uf" value="${R.uf}"><span class="hint">En producción se actualiza a diario de forma automática.</span></label><label class="f">Valor USD (CLP)<input type="number" step="any" name="usd" value="${R.usd}"></label>${`<label class="f">La meta se mide por<select name="metaBase"><option value="factura"${(R.metaBase||'factura')==='factura'?' selected':''}>Factura: neto facturado, por fecha de emisión</option><option value="booking"${R.metaBase==='booking'?' selected':''}>Booking: TCV adjudicado, por fecha de cierre</option></select><span class="hint">Con factura, un Booking de un año anterior facturado este año suma a la meta de este año.</span></label>`+S.users.filter(conMeta).map(u=>`<label class="f">Meta mensual ${esc(u.name)} (CLP)<input type="number" step="any" name="t_${u.id}" value="${R.targets[u.id]||0}"></label>`).join('')}</div></div>
  ${admin?'<div class="form-foot"><button class="btn pri" type="submit">Guardar configuración</button></div>':''}<p class="sm muted" style="margin-top:6px">${STORE.mode==='servidor'?'Estos parámetros se guardan en el servidor, en datos/ajustes.json.php, aparte del programa y de tus datos: se mantienen al actualizar el CRM o restaurar un respaldo.':'Estos parámetros se guardan en este navegador, aparte de tus datos: se mantienen al actualizar el CRM o restaurar un respaldo.'}</p>
  </fieldset></form>
  ${STORE.mode==='servidor'?(()=>{const A=STORE.almacen;if(!A)return '';
@@ -2482,7 +2516,7 @@ function viewConfig(){
  <div class="section"><h2>Auditoría (últimos cambios)</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Fecha</th><th>Usuario</th><th>Registro</th><th>Campo</th><th>Valor anterior</th><th>Valor nuevo</th></tr></thead><tbody>${S.audit.slice(0,60).map(a=>`<tr><td>${esc(a.at)}</td><td>${esc(uname(a.userId))}</td><td>${esc(a.entity)}</td><td>${esc(a.field)}</td><td>${esc(a.oldV)}</td><td>${esc(a.newV)}</td></tr>`).join('')}</tbody></table></div></div>
  <div class="section"><h2>Dónde se guardan tus datos</h2><p class="sm" style="max-width:78ch">${STORE.mode==='servidor'?(canSync()?'Los datos se guardan en el servidor y cada persona entra con su cuenta: ves lo que te corresponde según tu rol y tu equipo, y el servidor revisa cada cambio. Al volver a la pestaña se cargan los cambios hechos por otras personas o en otro dispositivo. El servidor guarda además respaldos por hora y por día.':'Estás con datos de ejemplo, que no se suben al servidor. Restaura tu respaldo o empieza con tus datos y todo lo que registres quedará en el servidor.'):STORE.mode==='artefacto'?(canSync()?'Tus datos se guardan en la base de datos de este artefacto, en un espacio privado que solo tú puedes ver, y se sincronizan entre tus dispositivos.':'Estás con datos de ejemplo, que no se suben al artefacto.'):STORE.mode==='clave'?'El servidor está disponible, pero no has entrado con tu usuario en este dispositivo. Mientras tanto, los cambios quedan solo en este navegador.':STORE.mode==='conectando'?'Conectando con el guardado…':'Los datos quedan solo en este navegador. Descarga un respaldo al menos una vez por semana.'}</p>
  ${STORE.mode==='clave'?'<div class="d-actions" style="margin-bottom:8px"><button class="btn pri" data-action="askKey">Entrar</button></div>':''}<p class="sm muted">Modo actual: ${S.mode==='real'?'datos reales':'datos de ejemplo'}. Último respaldo: ${S.lastBackup?fmtDate(S.lastBackup)+' ('+rel(S.lastBackup)+')':'nunca'}.</p>
- <div class="d-actions"><button class="btn pri" data-action="backup">Descargar respaldo</button>${!sesion||admin?'<label class="btn" style="cursor:pointer">Restaurar respaldo<input type="file" accept=".json,application/json" data-restore hidden></label>':''}${S.mode!=='real'&&(!sesion||admin)?'<button class="btn danger" data-action="cleanStart">Empezar con mis datos</button>':''}</div></div>
+ <div class="d-actions"><button class="btn pri" data-action="backup">Descargar respaldo</button>${!sesion||puede('datos')?'<label class="btn" style="cursor:pointer">Restaurar respaldo<input type="file" accept=".json,application/json" data-restore hidden></label>':''}${S.mode!=='real'&&(!sesion||puede('datos'))?'<button class="btn danger" data-action="cleanStart">Empezar con mis datos</button>':''}</div></div>
  ${S.mode!=='real'&&!sesion?'<div class="section"><h2>Datos de demostración</h2><p class="sm muted">Restaura los datos de ejemplo. Se pierden los cambios hechos sobre ellos.</p><button class="btn danger" data-action="resetDemo">Restaurar datos de ejemplo</button></div>':''}`;
 }
 
@@ -2860,13 +2894,15 @@ const ACTIONS={
  miCuenta:()=>miCuenta(),
  miClave:()=>formMiClave(),
  salir:()=>salir(),
+ avisosVistos:async()=>{const L=SES.avisos||[];if(!L.length)return;let r;try{r=await api('POST','?accion=avisos-vistos',{hasta:Math.max(...L.map(a=>a.n))})}catch(e){r={status:0}}if(r.status!==200)return toast('No se pudo marcar como leído.');SES.avisos=r.j.avisosCuentas||[];render()},
+ ctaFiltro:d=>{UI.ctaFiltro=UI.ctaFiltro===d.v?'':d.v;render()},
  ctaNueva:()=>formCuenta(null),
  ctaInicial:()=>formInicial(),
  ctaInicialQuitar:async()=>{const r=await opCuenta({op:'clave-inicial',clave:''});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));closeModal();toast('Clave inicial común quitada.');cargarCuentas()},
  ctaEditar:d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(u)formCuenta(u)},
  ctaClave:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'clave',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));mostrarPartida(u.name,r.j);cargarCuentas()},
  ctaFactor:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'segundo-factor',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));toast(`Segundo factor reiniciado: ${esc(u.name)} lo activa de nuevo al entrar.`);cargarCuentas()},
- ctaTraspaso:()=>{const L=(Array.isArray(SES.cuentas)?SES.cuentas:[]);openModal(`<h1 style="font-size:20px">Traspasar cartera</h1><p class="sub sm">Prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a cargo pasan a otra persona. Las actividades y tareas cerradas siguen a nombre de quien las hizo.</p><form data-form="ctaTraspasar" style="margin-top:12px"><div class="fgrid"><label class="f">Entrega<select name="de" required>${opt(L.map(u=>[u.id,u.name+(u.activo?'':' (desactivada)')]),'','Elige')}</select></label><label class="f">Recibe<select name="a" required>${opt(L.filter(u=>u.activo).map(u=>[u.id,u.name]),'','Elige')}</select></label></div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Traspasar</button></div></form>`)},
+ ctaTraspaso:()=>{const L=Array.isArray(SES.cuentas)?SES.cuentas:S.users;openModal(`<h1 style="font-size:20px">Traspasar cartera</h1><p class="sub sm">Prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a cargo pasan a otra persona. Las actividades y tareas cerradas siguen a nombre de quien las hizo.</p><form data-form="ctaTraspasar" style="margin-top:12px"><div class="fgrid"><label class="f">Entrega<select name="de" required>${opt(L.map(u=>[u.id,u.name+(u.activo?'':' (desactivada)')]),'','Elige')}</select></label><label class="f">Recibe<select name="a" required>${opt(L.filter(u=>u.activo&&u.role!=='admin').map(u=>[u.id,u.name]),'','Elige')}</select></label></div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Traspasar</button></div></form>`)},
  repGran:d=>{UI.repGran=d.v;UI.repPer='';render()},
  repTab:d=>{UI.repTab=d.v;render()},
  prGran:d=>{UI.prGran=d.v;UI.prPer='';render()},
@@ -2930,7 +2966,7 @@ const ACTIONS={
   if(r==='declined')return toast('Descarga cancelada. El respaldo no se guardó.');
   if(r==='busy')return toast('Ya hay una descarga esperando tu confirmación.');
   openModal(`<h1 style="font-size:20px">Copiar respaldo</h1><p class="sm">La descarga no está disponible en esta vista. Copia este texto y guárdalo como archivo .json para tener tu respaldo.</p><textarea id="exportTa" readonly style="width:100%;height:120px;font-size:11px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--surface-2);color:var(--ink)">${esc(json)}</textarea><div class="form-foot"><button class="btn" data-action="closeModal">Cerrar</button><button class="btn pri" data-action="copyExport">Copiar texto</button></div>`)},
- cleanStart:()=>openModal(`<h1 style="font-size:20px">Empezar con tus datos</h1><p>Se borran todos los datos de ejemplo y quedas como único usuario administrador. Se mantiene la configuración y un plan Retail en borrador con su guion, listo para cargar tus empresas.</p><p class="muted sm">Recomendación: después de cargar tus primeros datos, descarga un respaldo.</p><div class="form-foot"><button class="btn" data-action="closeModal">Cancelar</button><button class="btn danger" data-action="doClean">Borrar ejemplos y empezar</button></div>`),
+ cleanStart:()=>openModal(`<h1 style="font-size:20px">Empezar con tus datos</h1><p>Se borran todos los datos de ejemplo y el CRM queda vacío. Se mantiene la configuración y un plan Retail en borrador con su guion, listo para cargar tus empresas.</p><p class="muted sm">Recomendación: después de cargar tus primeros datos, descarga un respaldo.</p><div class="form-foot"><button class="btn" data-action="closeModal">Cancelar</button><button class="btn danger" data-action="doClean">Borrar ejemplos y empezar</button></div>`),
  doClean:()=>{S=cleanSeed();applyAjustes();marcarReemplazo();save();closeModal();closeDrawer();location.hash='planes';render();toast('Listo. Empieza agregando las empresas objetivo de tu plan Retail.')},
  copyExport:()=>{const ta=$('#exportTa');const done=()=>toast('Copiado. Pégalo directamente en Excel.');if(navigator.clipboard)navigator.clipboard.writeText(ta.value).then(done,()=>{ta.select();document.execCommand('copy');done()});else{ta.select();document.execCommand('copy');done()}},
  resetDemo:()=>openModal(`<h1 style="font-size:20px">Restaurar datos de ejemplo</h1><p>Se borrarán los cambios hechos en este navegador.</p><div class="form-foot"><button class="btn" data-action="closeModal">Cancelar</button><button class="btn danger" data-action="doReset">Restaurar</button></div>`),
@@ -2997,7 +3033,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:t
 <h2>5. Condiciones especiales y compromisos</h2><div class="pre">${esc(r.conditions)||'—'}</div>
 <h2>6. Documentos entregados</h2><ul class="chk">${REC_DOCS.map(d=>`<li>${(r.docs||[]).includes(d)?'☑':'☐'} ${esc(d)}</li>`).join('')}</ul>
 <h2>7. Observaciones de Instalaciones</h2><div class="pre">${esc(r.observations)||'&nbsp;'}</div>
-<div class="firmas"><div class="firma"><strong>Entrega: Comercial</strong><br>${esc(owner.name||'')}<br><span class="muted">${esc(String(owner.roleLabel||'').replace(/\s*\(administrador\)/i,''))}</span><br><span class="muted">Fecha: ${r.deliveredAt?fmtFull(r.deliveredAt):'____________'}</span></div>
+<div class="firmas"><div class="firma"><strong>Entrega: Comercial</strong><br>${esc(owner.name||'')}<br><span class="muted">${esc(String(owner.roleLabel||'').replace(/\s*\((administrador|administra las cuentas)\)/i,''))}</span><br><span class="muted">Fecha: ${r.deliveredAt?fmtFull(r.deliveredAt):'____________'}</span></div>
 <div class="firma"><strong>Recibe: Instalaciones</strong><br>${esc(r.receiver)||'&nbsp;'}<br><span class="muted">${esc(r.receiverRole||'')}</span><br><span class="muted">Fecha: ${r.receivedAt?fmtFull(r.receivedAt):'____________'}</span></div></div>
 <p class="muted" style="margin-top:24px;font-size:11px">Generada desde el CRM Comercial el ${fmtFull(todayIso)}.</p></div></body></html>`}
 function invoiceSection(o){
@@ -3157,9 +3193,9 @@ async function dlFunnel(){if(!LAST_FG)return;const r=await fileSave(LAST_FG.name
  if(r==='ok')toast('Excel descargado.');else if(r==='declined')toast('Descarga cancelada.');else if(r==='busy')toast('Ya hay una descarga esperando tu confirmación.');else toast('La descarga no está disponible en esta vista. Usa «Copiar para Excel».')}
 
 /* Base de datos completa para análisis externos (Excel, Power BI u otra herramienta): una hoja por tabla, con el id de cada
-   registro para relacionarlas. Solo gerente y administrador, que ya reciben todo del servidor (permVista); no depende del
+   registro para relacionarlas. Solo el gerente, que ya recibe todo del servidor (permVista); no depende del
    selector de alcance. No lleva usuarios de ingreso, claves, segundos factores ni sesiones: nunca llegan al navegador. */
-const puedeBase=()=>esAdmin()||me().role==='gerente';
+const puedeBase=()=>puede('base');
 function baseHojas(){
  const T=(h,f,t='txt')=>['',h,t,f],em=f=>x=>cname(f(x)),eq=id=>(byId(S.users,id)||{}).equipo||'',op=id=>byId(S.opps,id)||{},co=o=>T('Empresa',em(o));
  const resp=k=>[T('ID responsable',x=>x[k]),T('Responsable',x=>x[k]?uname(x[k]):''),T('Subgerencia',x=>eq(x[k]))];
@@ -3181,7 +3217,7 @@ function baseHojas(){
   hoja('Actividades',S.activities.filter(a=>!isSysAct(a)),[T('ID actividad',a=>a.id),T('Fecha',a=>a.date,'fecha'),T('Tipo',a=>a.type),...vinc,T('ID empresa',a=>a.companyId),co(a=>a.companyId),...resp('userId'),T('Descripción',a=>a.desc),T('Resultado',a=>a.result),T('Próxima acción',a=>a.nextAction),T('Fecha próxima acción',a=>a.nextActionDate,'fecha')]),
   hoja('Tareas',S.tasks,[T('ID tarea',t=>t.id),T('Tarea',t=>t.title),T('Estado',t=>t.status),T('Prioridad',t=>t.priority),T('Vence',t=>t.due,'fecha'),T('Completada',t=>t.completedAt,'fecha'),...vinc,...resp('assigneeId'),T('Creada',t=>t.createdAt,'fecha')]),
   hoja('Facturas',S.invoices,[T('ID factura',i=>i.id),T('N° de factura',i=>i.number),T('ID oportunidad',i=>i.oppId),T('Código OP',i=>op(i.oppId).code),co(i=>op(i.oppId).companyId),T('Responsable',i=>op(i.oppId).ownerId?uname(op(i.oppId).ownerId):''),T('Fecha',i=>i.date,'fecha'),T('Neto',i=>i.net,'num'),T('IVA',i=>i.iva,'num'),T('Total',i=>i.total,'num'),T('Estado',i=>i.status),T('Comentario',i=>i.comment)])]}
-async function dlBase(){if(!puedeBase())return toast('La base de datos la descargan solo el gerente y el administrador.');
+async function dlBase(){if(!puedeBase())return toast('La base de datos la descarga solo el gerente.');
  const hojas=baseHojas(),r=await fileSave(`crm-fs-base-${todayIso}.xlsx`,plXlsx(hojas));
  if(r==='ok'){audit('Exportación','Base de datos completa','',hojas.map(h=>h.nombre+': '+h.filas.length).join(', '));save();toast('Base de datos descargada.')}
  else if(r==='declined')toast('Descarga cancelada.');else if(r==='busy')toast('Ya hay una descarga esperando tu confirmación.');else toast('La descarga no está disponible en esta vista.')}
@@ -3197,7 +3233,7 @@ const SUBMITS={
  miClave:async(d,f)=>{if(d.nueva!==d.repetir)return setErr(f,'Las dos claves nuevas no coinciden.');let r;try{r=await api('POST','?accion=cambiar-clave',{actual:String(d.actual||''),nueva:String(d.nueva||'')})}catch(e){return setErr(f,'No se pudo contactar al servidor.')}if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo cambiar la clave.');closeModal();toast('Clave cambiada.')},
  ctaInicial:async(d,f)=>{const r=await opCuenta({op:'clave-inicial',clave:String(d.clave||'')});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Clave inicial común guardada.');cargarCuentas()},
  ctaCrear:async(d,f)=>{const r=await opCuenta({op:'crear',usuario:String(d.usuario||'').trim(),nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo crear.');mostrarPartida(String(d.nombre||''),r.j);cargarCuentas();refreshFromServer(true)},
- ctaEditar:async(d,f)=>{const r=await opCuenta({op:'editar',id:f.dataset.id,nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin,activo:!!d.activo});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Cuenta actualizada.');cargarCuentas();refreshFromServer(true)},
+ ctaEditar:async(d,f)=>{const r=await opCuenta({op:'editar',id:f.dataset.id,nombre:String(d.nombre||'').trim(),...(f.dataset.id===(SES.yo||{}).id?{}:{rol:d.rol,equipo:String(d.equipo||'').trim()}),admin:!!d.admin,activo:!!d.activo});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Cuenta actualizada.');cargarCuentas();refreshFromServer(true)},
  ctaTraspasar:async(d,f)=>{if(!d.de||!d.a||d.de===d.a)return setErr(f,'Elige dos personas distintas.');const r=await opCuenta({op:'traspasar',de:d.de,a:d.a});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo traspasar.');const n=r.j.traspasados||{};const tot=Object.values(n).reduce((a,b)=>a+b,0);closeModal();toast(tot?`Listo: ${tot} registros traspasados.`:'No había nada que traspasar.');refreshFromServer(true)},
  quick:(d,f)=>{
   if(!d.ent)return setErr(f,'Selecciona a qué registro corresponde la actividad.');
@@ -3376,7 +3412,7 @@ const SUBMITS={
   toast(`${added} ${added===1?'empresa agregada':'empresas agregadas'}${created?`, ${created} creadas`:''}.${n?` Se programaron ${n} tareas.`:''}`)},
  config:(d)=>{const R=S.config;const set=(path,val,label)=>{const v=num(val);const[a,b]=path;const old=b?R[a][b]:R[a];if(old!==v){audit('Configuración',label,old,v);if(b)R[a][b]=v;else R[a]=v}};
   set(['followup','remind'],d.f_remind,'Recordatorio oferta');set(['followup','yellow'],d.f_yellow,'Alerta amarilla oferta');set(['followup','red'],d.f_red,'Alerta roja oferta');set(['offerExpiry'],d.offerExpiry,'Aviso vencimiento');set(['oppNoAct','warn'],d.o_warn,'Sin actividad: alerta');set(['oppNoAct','risk'],d.o_risk,'Sin actividad: riesgo');set(['stalledDays'],d.stalledDays,'Estancada');set(['leadNoAct'],d.leadNoAct,'Prospecto sin seguimiento');set(['uf'],d.uf,'Valor UF');set(['usd'],d.usd,'Valor USD');
-  S.users.filter(u=>u.role!=='gerente').forEach(u=>set(['targets',u.id],d['t_'+u.id],'Meta '+u.name));
+  S.users.filter(conMeta).forEach(u=>set(['targets',u.id],d['t_'+u.id],'Meta '+u.name));
   if(d.metaBase&&d.metaBase!==(R.metaBase||'factura')){audit('Configuración','Base de la meta',R.metaBase||'factura',d.metaBase);R.metaBase=d.metaBase}
   R.plazos=R.plazos||{};TIPOS_NEGOCIO.forEach(([k,l],i)=>{const t={};['warn','risk','remind','yellow','red','stalled'].forEach(f=>{const v=num(d[`p_${i}_${f}`]);if(v>0)t[f]=v});if(JSON.stringify(t)!==JSON.stringify(R.plazos[k]||{})){audit('Configuración','Plazos '+l,JSON.stringify(R.plazos[k]||{}),JSON.stringify(t));R.plazos[k]=t}});
   set(['clientNoAct'],d.clientNoAct,'Cliente sin gestión');
@@ -3550,7 +3586,7 @@ function companyRefs(id){const c=byId(S.companies,id);
 const histTotal=h=>Object.values(h).reduce((n,a)=>n+a.length,0);
 const histOf=(tabla,id)=>tabla==='companies'?companyRefs(id):contactRefs(id);
 function histText(h){const p=Object.keys(H_LAB).filter(k=>h[k]&&h[k].length).map(k=>`${h[k].length} ${H_LAB[k][h[k].length===1?0:1]}`);return p.length>1?p.slice(0,-1).join(', ')+' y '+p[p.length-1]:p[0]||''}
-function bajaBtns(tabla,id){const h=histTotal(histOf(tabla,id)),co=tabla==='companies';
+function bajaBtns(tabla,id){if(!puede('bajas')&&enSesion())return '';const h=histTotal(histOf(tabla,id)),co=tabla==='companies';
  if(h)return `<button class="btn" data-action="${co?'mergeCompany':'mergeContact'}" data-id="${id}">Fusionar con…</button>`;
  return `<button class="btn" data-action="${co?'mergeCompany':'mergeContact'}" data-id="${id}">${co?'Fusionar con otra':'Fusionar con otro'}</button><button class="btn danger" data-action="${co?'delCompany':'delContact'}" data-id="${id}">Eliminar</button>`}
 function bajaNota(tabla,id){const h=histOf(tabla,id);if(!histTotal(h))return '';
@@ -3700,10 +3736,10 @@ async function fxImportFile(file){
  }catch(e){toast(esc(e.message||'No se pudo leer el archivo.'))}}
 
 /* ============ CARGA INICIAL DESDE EL EXCEL (una sola vez por persona) ============
-   Es la única entrada de Excel del CRM FS y solo para el arranque: el administrador sube el Excel de Oportunidades 2027 de
+   Es la única entrada de Excel del CRM FS y solo para el arranque: el gerente sube el Excel de Oportunidades 2027 de
    cada ejecutivo. Lee las hojas Oportunidades, Reuniones y Listas, muestra qué va a crear y al confirmar crea las
    oportunidades (con código OP y el ID del Excel guardado), sus empresas y sus reuniones a nombre de esa persona. Queda en
-   S.cargaInicial[persona]; el servidor no acepta una segunda carga ni la de alguien que no sea administrador. */
+   S.cargaInicial[persona]; el servidor no acepta una segunda carga ni la de alguien que no tenga esa función. */
 let CARGA=null;
 const cargaDe=id=>(S.cargaInicial||{})[id]||null;
 function x27Valor(v,t){if(v===''||v==null)return '';
@@ -3722,7 +3758,7 @@ function x27Listas(rows){const hi=(rows||[]).findIndex(r=>r&&String(r[0]??'').tr
   comision:Object.fromEntries(cuerpo.filter(r=>/\|/.test(v(r,'M'))).map(r=>[v(r,'M'),['N','O','P'].map(c=>Number(v(r,c))||0)])),modalidad:col('X'),motivoReunion:col('Y'),estadoCompromiso:col('Z'),motivosComerciales:col('AA')};
  Object.keys(L).forEach(k=>{if(Array.isArray(L[k])?!L[k].length:!Object.keys(L[k]).length)delete L[k]});return L}
 async function cargaImportar(file){
- try{if(!esAdmin())return toast('La carga inicial la hace el administrador.');
+ try{if(!puede('carga'))return toast('La carga inicial la hace el gerente.');
   if(S.mode!=='real')return toast('Primero usa «Empezar con mis datos»: el Excel no se carga sobre los datos de ejemplo.');
   if(!/\.xlsx$/i.test(file.name))return toast('El archivo debe ser el Excel de Oportunidades 2027 (.xlsx).');
   const buf=await file.arrayBuffer(),f=await fxUnzip(buf);
@@ -3759,7 +3795,7 @@ const cargaBuscar=n=>{const k=fxNorm(n);return S.companies.find(c=>c.fxKey===k||
 const VERTICAL_INDUSTRIA={'Minería':'Minería','Energía':'Energía','Logística (Centros de Distribución)':'Logística','Puertos y Antepuertos':'Puertos','Industria':'Industria','Educación':'Educación','Data Center':'Data Centers','Retail':'Retail','Salud':'Salud','Agrícola':'Agroindustria','Inmobiliaria':'Inmobiliario'};
 function cargaCompania(n,x,persona){let c=cargaBuscar(n);if(c)return c;c={id:uid('c'),legalName:n,tradeName:n,rut:'',industry:VERTICAL_INDUSTRIA[x.vertical]||'Otros',region:'',city:'',relation:'Prospecto',ownerId:persona,potential:'Medio',level:'B',source:'Carga inicial',website:'',size:'',notes:'',createdAt:todayIso,sites:[],fxKey:fxNorm(n),carga:persona};S.companies.push(c);return c}
 function cargaAplicar(d,f){const p=CARGA;if(!p)return closeModal();const u=byId(S.users,d.persona);
- if(!esAdmin())return setErr(f,'La carga inicial la hace el administrador.');if(!u)return setErr(f,'Elige a nombre de quién queda.');
+ if(!puede('carga'))return setErr(f,'La carga inicial la hace el gerente.');if(!u)return setErr(f,'Elige a nombre de quién queda.');
  if(cargaDe(u.id))return setErr(f,`A ${u.name} ya se le hizo la carga inicial.`);if(cargaErrores(p).length)return setErr(f,'Corrige el Excel y vuelve a subirlo.');
  const porId={};
  p.rows.forEach(x0=>{const x={...x0},c=cargaCompania(cargaEmpresa(x.nombre),x,u.id),t=cargaTitulo(x.nombre),st=X27_A_ETAPA[x.etapa],per=!st;
@@ -3776,20 +3812,20 @@ function cargaAplicar(d,f){const p=CARGA;if(!p)return closeModal();const u=byId(
  S.cargaInicial={...(S.cargaInicial||{}),[u.id]:{at:todayIso,archivo:p.archivo,opps:p.rows.length,reuniones:p.reus.length,by:S.currentUser}};
  audit('Carga inicial','Excel de '+u.name,'',`${p.rows.length} oportunidades y ${p.reus.length} reuniones (${p.archivo})`);
  CARGA=null;save();saveAjustes();closeModal();render();toast(`Listo: ${p.rows.length} oportunidades y ${p.reus.length} reuniones a nombre de ${esc(u.name)}.`)}
-function cargaSection(){if(!esAdmin())return '';const us=S.users.filter(u=>u.activo!==false&&u.role!=='admin'),n=us.filter(u=>cargaDe(u.id)).length;
+function cargaSection(){if(!puede('carga'))return '';const us=S.users.filter(u=>u.activo!==false&&u.role!=='admin'),n=us.filter(u=>cargaDe(u.id)).length;
  return `<div class="section" data-sec="carga"><h2>Carga inicial desde Excel</h2><p class="muted sm" style="margin:0 0 8px;max-width:78ch">Solo para el arranque: sube el Excel de Oportunidades 2027 de cada persona, una vez. Después todo se registra en el CRM y no se vuelve a cargar.</p>
  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Persona</th><th>Carga inicial</th><th class="num">Oportunidades</th><th class="num">Reuniones</th></tr></thead><tbody>${us.map(u=>{const c=cargaDe(u.id);return `<tr><td>${esc(u.name)}</td><td>${c?`<span class="b b-ok">Hecha</span> ${esc(fmtFull(c.at))} <span class="muted sm">${esc(c.archivo||'')}</span>`:'<span class="muted">Pendiente</span>'}</td><td class="num">${c?c.opps:'—'}</td><td class="num">${c?c.reuniones:'—'}</td></tr>`}).join('')}</tbody></table></div>
  ${n<us.length?`<label class="btn" style="cursor:pointer;margin-top:8px">Subir el Excel de una persona<input type="file" accept=".xlsx" data-carga hidden></label>`:''}</div>`}
-/* Listas de la planilla (hoja «Listas»), editables por el administrador */
+/* Listas de la planilla (hoja «Listas»), editables por quien lleva la configuración */
 const L27_TXT=[['verticales','Verticales'],['kam','KAM'],['tipoVenta','Tipos de venta'],['origen','Orígenes del negocio'],['motivoPerdida','Motivos de pérdida'],['motivoReunion','Motivos de reunión']];
 const l27Num=v=>String(Math.round(Number(v)*1e6)/1e4).replace('.',',');
-function listasSection(){if(!esAdmin())return '';const L=listas27(),ta=(n,l,v,h)=>`<label class="f">${esc(l)}<textarea name="${n}" rows="6">${esc(v)}</textarea>${h?`<span class="hint">${h}</span>`:''}</label>`;
+function listasSection(){if(!puede('config'))return '';const L=listas27(),ta=(n,l,v,h)=>`<label class="f">${esc(l)}<textarea name="${n}" rows="6">${esc(v)}</textarea>${h?`<span class="hint">${h}</span>`:''}</label>`;
  return `<div class="section" data-sec="listas"><h2>Listas de la planilla 2027</h2><p class="muted sm" style="margin:0 0 8px;max-width:78ch">Las toma del primer Excel que se carga. Un valor por línea.${Object.keys(L.mge).length?'':' <strong>Aún no hay márgenes ni comisiones cargados:</strong> el margen sin MgE cotizado y la comisión proyectada salen en cero.'}</p>
  <details class="x27-g"><summary>Editar las listas</summary><form data-form="listas27" data-x27-listas><div class="fgrid">${L27_TXT.map(([k,l])=>ta(k,l,L[k].join('\n'))).join('')}
  ${ta('objetivo','Verticales objetivo',Object.entries(L.objetivo).filter(([,v])=>v==='Sí').map(([k])=>k).join('\n'))}${ta('exclusiva','Verticales exclusivas',Object.entries(L.exclusiva).map(([k,v])=>k+' = '+v).join('\n'),'Vertical = nombre de la persona')}
  ${ta('mge','MgE estándar (%)',Object.entries(L.mge).map(([k,v])=>k+' = '+l27Num(v)).join('\n'),'Servicio = porcentaje')}${ta('comision','Comisión del generador',Object.entries(L.comision).map(([k,v])=>k+' = '+l27Num(v[0])+' ; '+l27Num(v[1])+' ; '+(v[2]||1)).join('\n'),'Categoría|Origen|Tipo = % generador ; MgE estándar % ; cuotas')}</div>
  <p class="err" data-err></p><div class="form-foot"><button class="btn pri" type="submit">Guardar listas</button></div></form></details></div>`}
-function listasGuardar(d,f){if(!esAdmin())return;const lin=k=>[...new Set(String(d[k]||'').split('\n').map(x=>x.trim()).filter(Boolean))],pct=v=>{const n=Number(String(v).replace('%','').trim().replace(',','.'));return isFinite(n)&&n>=0&&n<=100&&String(v).trim()!==''?Math.round(n*1e4)/1e6:null};
+function listasGuardar(d,f){if(!puede('config'))return;const lin=k=>[...new Set(String(d[k]||'').split('\n').map(x=>x.trim()).filter(Boolean))],pct=v=>{const n=Number(String(v).replace('%','').trim().replace(',','.'));return isFinite(n)&&n>=0&&n<=100&&String(v).trim()!==''?Math.round(n*1e4)/1e6:null};
  const L={};L27_TXT.forEach(([k])=>L[k]=lin(k));const vacia=L27_TXT.find(([k])=>k!=='kam'&&!L[k].length);if(vacia)return setErr(f,`«${vacia[1]}» no puede quedar vacía.`);
  const par=k=>lin(k).map(x=>{const i=x.lastIndexOf('=');return i<1?null:[x.slice(0,i).trim(),x.slice(i+1).trim()]});
  const ex=par('exclusiva'),mg=par('mge'),co=par('comision');if([ex,mg,co].some(a=>a.includes(null)))return setErr(f,'Falta el signo «=» en una línea de exclusivas, MgE o comisión.');

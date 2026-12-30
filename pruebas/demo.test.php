@@ -83,7 +83,7 @@ $ok($c === 200 && ($r->paso ?? '') === 'nueva-clave', 'con la clave temporal se 
 $equipoDe = function ($id) use ($EQ) { return $EQ[$id][4]; };
 $alcance = function ($id) use ($EQ) {
     $u = $EQ[$id];
-    if (in_array($u[3], ['gerente', 'admin'], true)) return array_keys($EQ);
+    if ($u[3] === 'gerente') return array_keys($EQ);
     if ($u[3] === 'subgerente') return array_keys(array_filter($EQ, function ($x) use ($u) { return $x[4] === $u[4]; }));
     return [$id];
 };
@@ -94,6 +94,7 @@ foreach ($EQ as $id => $u) {
     if (in_array($u[1], DEMO_PRIMER_INGRESO, true)) continue;
     $S[$id] = pruebaEntrar($req, $u[1], $CTA);
     [$c, $v] = $req('GET', '?accion=leer', null, $S[$id]); $V[$id] = $v;
+    if ($id === 'ad') { if ($c !== 200 || $v->data !== null || $v->usuarios) $malos[] = 'ad recibe datos comerciales'; continue; }
     if ($c !== 200 || !$v->data) { $malos[] = "$id no lee ($c)"; continue; }
     $alc = $alcance($id); $x = $v->data;
     $esp = function ($lista, $campo) use ($alc) { $a = []; foreach ($lista as $r) if (in_array($r->$campo, $alc, true)) $a[] = $r->id; sort($a); return $a; };
@@ -110,9 +111,9 @@ foreach ($EQ as $id => $u) {
     if ($tg !== $te) $malos[] = "$id ve las metas de " . implode(',', $tg);
     if (($v->yo->id ?? '') !== $id) $malos[] = "$id: la sesión dice " . ($v->yo->id ?? '?');
 }
-$ok(count($S) === 11 && !$malos, 'las 11 cuentas que entran reciben exactamente su alcance (oportunidades, prospectos, ofertas, tareas, facturas, actividades y metas), y todas las empresas y contactos' . ($malos ? ': ' . implode(' | ', array_slice($malos, 0, 6)) : ''));
+$ok(count($S) === 11 && !$malos, 'las 10 cuentas comerciales que entran reciben exactamente su alcance (oportunidades, prospectos, ofertas, tareas, facturas, actividades y metas), y todas las empresas y contactos' . ($malos ? ': ' . implode(' | ', array_slice($malos, 0, 6)) : ''));
 $n = function ($id, $t) use (&$V) { return count($V[$id]->data->$t); };
-$ok($n('g1', 'opps') === 21 && $n('ad', 'opps') === 21 && $n('sN', 'opps') === 12 && $n('sS', 'opps') === 9 && $n('eN1', 'opps') === 3, 'oportunidades: gerente y administrador 21, subgerencia Norte 12, Sur 9, Paula 3');
+$ok($n('g1', 'opps') === 21 && $n('sN', 'opps') === 12 && $n('sS', 'opps') === 9 && $n('eN1', 'opps') === 3, 'oportunidades: gerente 21, subgerencia Norte 12, Sur 9, Paula 3');
 $quill = function ($id) use (&$V) { return array_values(array_map(function ($o) { return $o->id; }, array_filter($V[$id]->data->opps, function ($o) { return $o->companyId === 'dc02'; }))); };
 $ok($quill('eN1') === ['do05'] && $quill('eN2') === ['do07'] && count($quill('sN')) === 4, 'en Minera Altos de Quillagua (la creó el subgerente) Paula ve solo su oportunidad, Tomás solo la suya y el subgerente las cuatro del equipo');
 $sur = function ($id) use (&$V) { $a = array_values(array_map(function ($o) { return $o->id; }, array_filter($V[$id]->data->opps, function ($o) { return $o->companyId === 'dc14'; }))); sort($a); return $a; };
@@ -147,10 +148,10 @@ $ok($por($x->opps, 'do05')->x->competidor === 'Otro' && $por($x->companies, 'dc0
 $ok(!$por($x->opps, 'doX') && $av, 'pero no asigna oportunidades a alguien del Sur');
 [$x, $av] = $guardar('g1', function ($v) use ($por) { $por($v->opps, 'do16')->ownerId = 'eS3'; });
 $ok($por($x->opps, 'do16')->ownerId === 'eS3' && !$av, 'la gerente traspasa una oportunidad dentro de cualquier equipo');
+[$x, $av] = $guardar('sN', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'dc15'; })); });
+$ok((bool) $por($x->companies, 'dc15') && $av, 'el subgerente no elimina empresas');
 [$x, $av] = $guardar('g1', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'dc15'; })); });
-$ok((bool) $por($x->companies, 'dc15') && $av, 'la gerente no elimina empresas');
-[$x, $av] = $guardar('ad', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'dc15'; })); });
-$ok(!$por($x->companies, 'dc15') && !$av, 'el administrador sí');
+$ok(!$por($x->companies, 'dc15') && !$av, 'la gerente sí');
 
 echo $fallas ? "\n$fallas pruebas fallaron\n" : "\nTodas las pruebas de la demo pasaron\n";
 exit($fallas ? 1 : 0);

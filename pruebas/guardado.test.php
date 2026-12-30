@@ -30,7 +30,7 @@ $guardar = function ($quien, $rev, $regs, $doc = []) use ($req, &$S) {
         'doc' => array_map(function ($k, $v) { return ['k' => $k, 'antes' => $v[0], 'despues' => $v[1]]; }, array_keys($doc), $doc)];
     return $req('POST', '', ['baseRev' => $rev, 'cambios' => $c], $S[$quien]);
 };
-[$c] = $req('POST', '', ['baseRev' => 0, 'data' => datosPrueba()], $S['ad']);
+[$c] = $req('POST', '', ['baseRev' => 0, 'data' => datosPrueba()], $S['g1']);
 if ($c !== 200) { echo "No se pudieron cargar los datos iniciales ($c)\n"; exit(1); }
 $hoy = date('ymd');
 
@@ -42,7 +42,7 @@ $ok($c === 200 && !isset($r->data) && $por($r->registros, 'O_eN1')->datos->prob 
 $oT = $por($dT->data->opps, 'O_eN2'); $oT2 = $cp($oT); $oT2->prob = 40;
 [$c, $r] = $guardar('eN2', $dT->rev, [['opps', 'O_eN2', $oT, $oT2]]);
 $ok($c === 200 && empty($r->conflictos), 'Tomás guarda después sobre la versión vieja: ya no hay 409');
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($por($todo->opps, 'O_eN1')->prob === 70 && $por($todo->opps, 'O_eN2')->prob === 40, 'quedan los dos cambios');
 $ok(isset($r->data) && strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-eN1') === false && $por($r->data->opps, 'O_eN2')->prob === 40, 'como otra persona guardó entremedio, Tomás recibe su vista al día (sin datos de Paula)');
 
@@ -52,7 +52,7 @@ $a = $por($dS->data->opps, 'O_eN1'); $b = $cp($a); $b->nextAction = 'Reunión co
 [$c] = $guardar('sN', $dS->rev, [['opps', 'O_eN1', $a, $b]]);
 $a = $por($dP->data->opps, 'O_eN1'); $b = $cp($a); $b->closeDate = '2027-01-15';
 [$c, $r] = $guardar('eN1', $dP->rev, [['opps', 'O_eN1', $a, $b]]);
-$o = $por($ver('ad')->data->opps, 'O_eN1');
+$o = $por($ver('g1')->data->opps, 'O_eN1');
 $ok($c === 200 && empty($r->conflictos) && $o->nextAction === 'Reunión con el gerente de planta' && $o->closeDate === '2027-01-15', 'subgerente cambia la próxima acción y Paula la fecha de cierre: quedan las dos');
 $dS = $ver('sN'); $dP = $ver('eN1');
 $a = $por($dS->data->opps, 'O_eN1'); $b = $cp($a); $b->prob = 80;
@@ -60,23 +60,23 @@ $guardar('sN', $dS->rev, [['opps', 'O_eN1', $a, $b]]);
 $a = $por($dP->data->opps, 'O_eN1'); $b = $cp($a); $b->prob = 50; $b->name = 'Oportunidad marca-eN1 renombrada';
 $t0 = $por($dP->data->tasks, 'T_eN1'); $t1 = $cp($t0); $t1->status = 'Completada';
 [$c, $r] = $guardar('eN1', $dP->rev, [['opps', 'O_eN1', $a, $b], ['tasks', 'T_eN1', $t0, $t1]]);
-$o = $por($ver('ad')->data->opps, 'O_eN1');
+$o = $por($ver('g1')->data->opps, 'O_eN1');
 $cf = $r->conflictos[0] ?? null;
 $ok($c === 200 && count($r->conflictos) === 1 && $cf->t === 'opps' && $cf->id === 'O_eN1' && $cf->quien === 'Rodrigo Valdés', 'las dos cambian la probabilidad: conflicto, con quién lo cambió (' . ($cf->quien ?? '') . ')');
 $ok($o->prob === 80 && $o->name !== 'Oportunidad marca-eN1 renombrada', 'queda la versión de quien guardó primero, entera (no a medias)');
-$ok($por($ver('ad')->data->tasks, 'T_eN1')->status === 'Completada' && isset($r->data), 'lo demás del mismo guardado sí se aplica, y la pantalla recibe su vista para revisar');
+$ok($por($ver('g1')->data->tasks, 'T_eN1')->status === 'Completada' && isset($r->data), 'lo demás del mismo guardado sí se aplica, y la pantalla recibe su vista para revisar');
 
 echo "3. Eliminar y cambiar a la vez\n";
 $dP = $ver('eN1'); $dS = $ver('sN');
 $t0 = $por($dS->data->tasks, 'T_eN1'); $t1 = $cp($t0); $t1->due = '2026-12-20';
 $guardar('sN', $dS->rev, [['tasks', 'T_eN1', $t0, $t1]]);
 [$c, $r] = $guardar('eN1', $dP->rev, [['tasks', 'T_eN1', $por($dP->data->tasks, 'T_eN1'), null]]);
-$ok($c === 200 && count($r->conflictos) === 1 && $r->conflictos[0]->motivo === 'cambio' && $por($ver('ad')->data->tasks, 'T_eN1'), 'no se elimina algo que otra persona acaba de cambiar');
+$ok($c === 200 && count($r->conflictos) === 1 && $r->conflictos[0]->motivo === 'cambio' && $por($ver('g1')->data->tasks, 'T_eN1'), 'no se elimina algo que otra persona acaba de cambiar');
 $dP = $ver('eN1'); $dS = $ver('sN');
 $guardar('sN', $dS->rev, [['tasks', 'T_eN1', $por($dS->data->tasks, 'T_eN1'), null]]);
 $t0 = $por($dP->data->tasks, 'T_eN1'); $t1 = $cp($t0); $t1->title = 'Tarea editada';
 [$c, $r] = $guardar('eN1', $dP->rev, [['tasks', 'T_eN1', $t0, $t1]]);
-$ok($c === 200 && $r->conflictos[0]->motivo === 'eliminado' && !$por($ver('ad')->data->tasks, 'T_eN1'), 'y lo que otra persona eliminó no revive al editarlo');
+$ok($c === 200 && $r->conflictos[0]->motivo === 'eliminado' && !$por($ver('g1')->data->tasks, 'T_eN1'), 'y lo que otra persona eliminó no revive al editarlo');
 
 echo "4. Altas: orden y registros de otra persona\n";
 $d = $ver('eN1');
@@ -91,31 +91,31 @@ $ok($c === 200 && empty($r->conflictos) && count(array_keys(array_column($ver('e
 $d = $ver('eN1');
 $aj = ['id' => 'T_eS1', 'title' => 'pisar la tarea de Javier', 'assigneeId' => 'eN1'];
 [$c, $r] = $guardar('eN1', $d->rev, [['tasks', 'T_eS1', null, $aj]]);
-$ok($por($ver('ad')->data->tasks, 'T_eS1')->title === 'Tarea marca-eS1' && !empty($r->avisos), 'un alta con el id de un registro que no ve no lo pisa (aviso)');
+$ok($por($ver('g1')->data->tasks, 'T_eS1')->title === 'Tarea marca-eS1' && !empty($r->avisos), 'un alta con el id de un registro que no ve no lo pisa (aviso)');
 
 echo "5. Los permisos son los mismos que con la copia completa\n";
 $d = $ver('eN1');
 $a = $por($d->data->opps, 'O_eN1'); $b = $cp($a); $b->ownerId = 'eS1';
 $c2 = $por($d->data->companies, 'C2'); $c2b = $cp($c2); $c2b->notes = 'cambio ajeno';
 [$c, $r] = $guardar('eN1', $d->rev, [['opps', 'O_eN1', $a, $b], ['companies', 'C2', $c2, $c2b], ['contacts', 'K2', $por($d->data->contacts, 'K2'), null]]);
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($c === 200 && count($r->avisos) === 3 && $por($todo->opps, 'O_eN1')->ownerId === 'eN1' && !isset($por($todo->companies, 'C2')->notes) && $por($todo->contacts, 'K2'), 'traspasar fuera de su alcance, editar la empresa que creó otra persona o eliminar un contacto: no se aplica y vuelve como aviso');
 $ok(strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-eN2') === false, 'la respuesta no trae datos ajenos');
 $a = $por($d->data->opps, 'O_eN1');
 [$c, $r] = $guardar('eN1', $d->rev, [['opps', 'O_eN2', (object) ['id' => 'O_eN2'], (object) ['id' => 'O_eN2', 'prob' => 1]]]);
-$ok($c === 200 && $por($ver('ad')->data->opps, 'O_eN2')->prob === 40, 'cambiar una oportunidad que no ve no tiene efecto');
+$ok($c === 200 && $por($ver('g1')->data->opps, 'O_eN2')->prob === 40, 'cambiar una oportunidad que no ve no tiene efecto');
 [$c, $r] = $guardar('eN1', $d->rev, [['users', 'eN1', null, (object) ['id' => 'eN1', 'role' => 'admin']]]);
 $ok($c === 422 && !empty($r->rechazo) && strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-eN2') === false, 'las cuentas no se cambian por aquí (422, sin datos ajenos)');
 $cfg = $d->data->config; $cfg2 = $cp($cfg); $cfg2->uf = 1;
 [$c, $r] = $guardar('eN1', $d->rev, [], ['config' => [$cfg, $cfg2]]);
-$ok((int) $ver('ad')->data->config->uf === 39000, 'un ejecutivo no cambia la configuración');
+$ok((int) $ver('g1')->data->config->uf === 39000, 'un ejecutivo no cambia la configuración');
 $d = $ver('eN1'); $c1 = $por($d->data->companies, 'C1'); $c1b = $cp($c1); $c1b->notes = 'Visita en enero'; $c1b->createdBy = 'eS1';
 [$c, $r] = $guardar('eN1', $d->rev, [['companies', 'C1', $c1, $c1b]]);
-$x = $por($ver('ad')->data->companies, 'C1');
+$x = $por($ver('g1')->data->companies, 'C1');
 $ok($c === 200 && $x->notes === 'Visita en enero' && $x->createdBy === 'eN1' && $x->updatedBy === 'eN1' && $por($r->registros, 'C1')->datos->updatedBy === 'eN1', 'en su empresa sí: el servidor anota quién la cambió (y la pantalla lo recibe), sin dejar cambiar quién la creó');
 $d = $ver('eN1'); $c1 = $por($d->data->companies, 'C1'); $c1b = $cp($c1); unset($c1b->updatedBy, $c1b->updatedAt); $c1b->city = 'Calama';
 [$c, $r] = $guardar('eN1', $d->rev, [['companies', 'C1', $c1, $c1b]]);
-$ok($c === 200 && empty($r->conflictos) && $por($ver('ad')->data->companies, 'C1')->city === 'Calama', 'los campos de trazabilidad no generan conflictos');
+$ok($c === 200 && empty($r->conflictos) && $por($ver('g1')->data->companies, 'C1')->city === 'Calama', 'los campos de trazabilidad no generan conflictos');
 
 echo "6. Auditoría: quién hizo cada cambio\n";
 $filas = $db()->query("SELECT registro, usuario FROM cambios WHERE tabla='opps' AND registro IN ('O_eN1','O_eN2') AND accion='cambio' ORDER BY n")->fetchAll(PDO::FETCH_ASSOC);
@@ -125,10 +125,10 @@ $ok($u === ['eN1', 'eN2', 'sN'], '«cambios» guarda, registro por registro, la 
 $ok($h->historial && in_array('sN', array_column($h->historial, 'usuario'), true), 'el historial de la oportunidad muestra quién la cambió');
 $d = $ver('eN1');
 [$c, $r] = $guardar('eN1', $d->rev, [['audit', 'AU_x', null, (object) ['id' => 'AU_x', 'userId' => 'eS1', 'entity' => 'algo', 'field' => 'x', 'oldV' => '', 'newV' => '']]]);
-$ok($por($ver('ad')->data->audit, 'AU_x')->userId === 'eN1', 'un movimiento de auditoría queda firmado por quien guarda, no por quien diga');
+$ok($por($ver('g1')->data->audit, 'AU_x')->userId === 'eN1', 'un movimiento de auditoría queda firmado por quien guarda, no por quien diga');
 $au = $por($ver('eN1')->data->audit, 'AU_eN1');
 [$c, $r] = $guardar('eN1', $ver('eN1')->rev, [['audit', 'AU_eN1', $au, null]]);
-$ok($por($ver('ad')->data->audit, 'AU_eN1') !== null, 'la auditoría no se borra');
+$ok($por($ver('g1')->data->audit, 'AU_eN1') !== null, 'la auditoría no se borra');
 
 echo "7. Código de oportunidad OP-AAMMDD-NN\n";
 $dP = $ver('eN1'); $dJ = $ver('eS1');   // dos personas de equipos distintos crean una oportunidad a la vez
@@ -138,7 +138,7 @@ $nueva = function ($id, $quien) use ($prov) { return (object) ['id' => $id, 'cod
     ['audit', 'AU_nP', null, (object) ['id' => 'AU_nP', 'entity' => $prov, 'field' => 'Creación', 'oldV' => '', 'newV' => 'Nueva de eN1']],
     ['tasks', 'T_nP', null, (object) ['id' => 'T_nP', 'title' => "Definir la próxima gestión ($prov)", 'entityType' => 'opp', 'entityId' => 'O_nP', 'assigneeId' => 'eN1', 'status' => 'Pendiente']]]);
 [$c2, $r2] = $guardar('eS1', $dJ->rev, [['opps', 'O_nJ', null, $nueva('O_nJ', 'eS1'), end($dJ->data->opps)->id]]);
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $cP = $por($todo->opps, 'O_nP')->code; $cJ = $por($todo->opps, 'O_nJ')->code;
 $ok($cP === "OP-$hoy-01" && $cJ === "OP-$hoy-02", "las dos con el mismo provisional quedan con códigos distintos: $cP y $cJ");
 $ok(isset($r2->codigos) && $r2->codigos->{$prov} === "OP-$hoy-02", 'quien recibió otro número se entera (códigos en la respuesta)');
@@ -147,19 +147,19 @@ $d = $ver('eS1');
 [$c, $r] = $guardar('eS1', $d->rev, [['opps', 'O_nJ2', null, (object) ['id' => 'O_nJ2', 'code' => $prov, 'name' => 'Otra', 'companyId' => 'C3', 'ownerId' => 'eS1', 'status' => 'abierta', 'stage' => 'oferta'], 'O_nJ'],
     ['audit', 'AU_nJ2', null, (object) ['id' => 'AU_nJ2', 'entity' => $prov, 'field' => 'Creación', 'oldV' => '', 'newV' => 'Otra']],
     ['tasks', 'T_nJ2', null, (object) ['id' => 'T_nJ2', 'title' => "Definir la próxima gestión ($prov)", 'entityType' => 'opp', 'entityId' => 'O_nJ2', 'assigneeId' => 'eS1', 'status' => 'Pendiente']]]);
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($por($todo->opps, 'O_nJ2')->code === "OP-$hoy-03" && $por($todo->audit, 'AU_nJ2')->entity === "OP-$hoy-03" && $por($todo->tasks, 'T_nJ2')->title === "Definir la próxima gestión (OP-$hoy-03)", 'el código definitivo se corrige también en la auditoría y la tarea nuevas');
 $ok($por($todo->opps, 'O_nJ2')->crm === true && $todo->seq->opUlt === "OP-$hoy-03", 'queda marcada como del CRM y el último código queda en seq (para el próximo provisional)');
 $d = $ver('eN1'); $a = $por($d->data->opps, 'O_nP'); $b = $cp($a); $b->code = 'OP-990101-01';
 [$c, $r] = $guardar('eN1', $d->rev, [['opps', 'O_nP', $a, $b]]);
-$ok($por($ver('ad')->data->opps, 'O_nP')->code === "OP-$hoy-01" && !empty($r->avisos), 'el código no cambia después de creado');
+$ok($por($ver('g1')->data->opps, 'O_nP')->code === "OP-$hoy-01" && !empty($r->avisos), 'el código no cambia después de creado');
 $d = $ver('eN1');
 [$c, $r] = $guardar('eN1', $d->rev, [['opps', 'O_cm', null, (object) ['id' => 'O_cm', 'code' => 'CM-261120-05', 'name' => 'Con código CM', 'companyId' => 'C1', 'ownerId' => 'eN1', 'status' => 'abierta', 'stage' => 'oferta']]]);
-$ok($por($ver('ad')->data->opps, 'O_cm')->code === "OP-$hoy-04", 'un ejecutivo no elige el código: un CM se reemplaza por el siguiente OP');
+$ok($por($ver('g1')->data->opps, 'O_cm')->code === "OP-$hoy-04", 'un ejecutivo no elige el código: un CM se reemplaza por el siguiente OP');
 $d = $ver('g1');
 [$c, $r] = $guardar('g1', $d->rev, [['opps', 'O_fx', null, (object) ['id' => 'O_fx', 'code' => 'CM-261001-07', 'name' => 'Del funnel vigente', 'companyId' => 'C1', 'ownerId' => 'eN1', 'status' => 'abierta', 'stage' => 'seguimiento', 'fx' => ['id' => '501']]],
     ['opps', 'O_fx2', null, (object) ['id' => 'O_fx2', 'code' => 'CM-261001-07', 'name' => 'Repetida', 'companyId' => 'C1', 'ownerId' => 'eN1', 'status' => 'abierta', 'stage' => 'oferta'], 'O_fx']]);
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($por($todo->opps, 'O_fx')->code === "OP-$hoy-05" && $por($todo->opps, 'O_fx2')->code === "OP-$hoy-06", 'tampoco la gerencia trae códigos del Excel: nada entra por ahí, toda oportunidad nueva recibe su OP');
 $d = $ver('eN1');
 [$c, $r] = $req('POST', '', ['baseRev' => $d->rev, 'data' => (function ($x) { $x->opps[] = (object) ['id' => 'O_full', 'code' => 'OP-000000-01', 'name' => 'Por copia completa', 'companyId' => 'C1', 'ownerId' => 'eN1', 'status' => 'abierta', 'stage' => 'oferta']; return $x; })($cp($d->data))], $S['eN1']);
@@ -170,7 +170,7 @@ $dP = $ver('eN1'); $dJ = $ver('eS1');
 $l = function ($id, $q) { return (object) ['id' => $id, 'code' => 'PR-2026-0300', 'name' => "Prospecto de $q", 'companyId' => 'C3', 'ownerId' => $q, 'stage' => 'Identificado']; };
 $guardar('eN1', $dP->rev, [['leads', 'L_nP', null, $l('L_nP', 'eN1')]], ['seq' => [$dP->data->seq, (object) ['lead' => 300]]]);
 [$c, $r] = $guardar('eS1', $dJ->rev, [['leads', 'L_nJ', null, $l('L_nJ', 'eS1')]], ['seq' => [$dJ->data->seq, (object) ['lead' => 300]]]);
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($por($todo->leads, 'L_nP')->code === 'PR-2026-0300' && $por($todo->leads, 'L_nJ')->code === 'PR-' . date('Y') . '-0301' && (int) $todo->seq->lead === 301, 'el segundo recibe el siguiente número libre: ' . $por($todo->leads, 'L_nJ')->code);
 
 echo "9. Lo que no cambia\n";
@@ -179,30 +179,30 @@ $d = $ver('eN1');
 $ok($c === 422, 'un cambio sin antes ni después se rechaza');
 [$c, $r] = $guardar('eN1', $d->rev, [['opps', 'O_eN1', $por($d->data->opps, 'O_eN1'), (object) ['id' => 'otro']]]);
 $ok($c === 422, 'un cambio que trae otro id se rechaza');
-$todoAntes = json_encode($ver('ad')->data);
+$todoAntes = json_encode($ver('g1')->data);
 [$c] = $req('POST', '', ['baseRev' => $d->rev, 'cambios' => ['registros' => 'x']], $S['eN1']);
-$ok($c === 422 && json_encode($ver('ad')->data) === $todoAntes, 'con datos mal formados no se escribe nada');
+$ok($c === 422 && json_encode($ver('g1')->data) === $todoAntes, 'con datos mal formados no se escribe nada');
 [$c, $r] = $req('POST', '', ['baseRev' => 1, 'data' => $d->data], $S['eN1']);
 $ok($c === 409, 'la copia completa sobre una versión vieja sigue respondiendo 409 (no se puede mezclar sin saber qué cambió)');
 
 echo "10. Mover de etapa desde el Kanban (guardado por registro)\n";
 $d = $ver('eN2'); $a = $por($d->data->opps, 'O_eN2'); $b = $cp($a); $b->stage = 'seguimiento'; $b->prob = 60;
 [$c, $r] = $guardar('eN2', $d->rev, [['opps', 'O_eN2', $a, $b]]);
-$o = $por($ver('ad')->data->opps, 'O_eN2');
+$o = $por($ver('g1')->data->opps, 'O_eN2');
 $ok($c === 200 && empty($r->avisos) && $o->stage === 'seguimiento', 'Tomás mueve su oportunidad a Upside');
 [, $h] = $req('GET', '?accion=historial&tabla=opps&id=O_eN2', null, $S['sN']);
 $ult = $h->historial[0] ?? null;
 $ok($ult && $ult->usuario === 'eN2' && strpos(json_encode($ult, JSON_UNESCAPED_UNICODE), 'seguimiento') !== false, 'el historial muestra que Tomás la movió y a qué etapa');
 $dG = $ver('g1'); $a = $por($dG->data->opps, 'O_eN2'); $b = $cp($a); $b->stage = 'negociacion';
 [$c, $r] = $guardar('eN1', $ver('eN1')->rev, [['opps', 'O_eN2', $a, $b]]);
-$ok($por($ver('ad')->data->opps, 'O_eN2')->stage === 'seguimiento' && strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-eN2') === false, 'Paula no mueve la de Tomás aunque mande el registro (y no recibe sus datos)');
+$ok($por($ver('g1')->data->opps, 'O_eN2')->stage === 'seguimiento' && strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-eN2') === false, 'Paula no mueve la de Tomás aunque mande el registro (y no recibe sus datos)');
 $d = $ver('eN2'); $a = $por($d->data->opps, 'O_eN2'); $b = $cp($a); $b->stage = 'adjudicada'; $b->status = 'ganada'; $b->wonAt = date('Y-m-d');
 [$c, $r] = $guardar('eN2', $d->rev, [['opps', 'O_eN2', $a, $b]]);
-$o = $por($ver('ad')->data->opps, 'O_eN2');
+$o = $por($ver('g1')->data->opps, 'O_eN2');
 $ok($o->status === 'abierta' && $o->stage === 'seguimiento' && !empty($r->avisos) && strpos(implode(' ', $r->avisos), 'contrato u orden de compra') !== false, 'a Booking sin contrato u OC no pasa y Tomás recibe el aviso');
 $d = $ver('eN2'); $a = $por($d->data->opps, 'O_eN2'); $b = $cp($a); $b->stage = 'adjudicada'; $b->status = 'ganada'; $b->wonAt = date('Y-m-d'); $b->wonDoc = 'OC 4500777'; $b->prob = 100;
 [$c, $r] = $guardar('eN2', $d->rev, [['opps', 'O_eN2', $a, $b]]);
-$o = $por($ver('ad')->data->opps, 'O_eN2');
+$o = $por($ver('g1')->data->opps, 'O_eN2');
 $ok($c === 200 && empty($r->avisos) && $o->status === 'ganada' && $o->wonDoc === 'OC 4500777', 'con fecha y contrato u OC queda en Booking');
 
 // Reglas sin servidor: mezcla de un registro

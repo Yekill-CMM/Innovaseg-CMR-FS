@@ -5,7 +5,8 @@
    Cuentas: cada persona entra con su usuario, su clave y un código de su aplicación de
    autenticación. La primera cuenta (administrador) se crea en el servidor con:
        php herramientas/cuentas.php crear-admin <usuario> "<Nombre Apellido>"
-   Las demás las crea el administrador desde Configuración → Usuarios y equipos.
+   Las demás las crea el administrador desde Usuarios y equipos: es lo único que ve esa cuenta. Los datos y la
+   configuración comercial los lleva el gerente.
    ========================================================================= */
 
 /* Duración de la sesión (opcional). Por defecto: 12 horas desde que se entra y se cierra

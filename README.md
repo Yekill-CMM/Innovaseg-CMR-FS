@@ -14,7 +14,7 @@ inactividad de clientes, prospectos y oportunidades, aviso de vencimiento de ofe
 la base de cálculo de metas (`metaBase`). No lleva datos reales ni claves.
 
 El programa los tiene en `CONFIG_DEFAULT` (`app/index.html`). Si cambias uno, cambia el
-otro: `pruebas/config.test.js` revisa que sean iguales. Lo que el administrador ajuste
+otro: `pruebas/config.test.js` revisa que sean iguales. Lo que el gerente ajuste
 después en Configuración se guarda aparte y manda sobre estos valores.
 
 ## Cuentas y permisos
@@ -31,18 +31,22 @@ nunca llega a su navegador:
 |---|---|---|
 | Ejecutivo | Empresas y contactos (todos); lo suyo en prospectos, planes, oportunidades, ofertas, tareas, actividades, facturas y actas; su meta | Lo suyo. Crea empresas y contactos y edita los que creó; en una empresa de otra persona solo agrega contactos, sitios, prospectos y oportunidades |
 | Subgerente | Además, lo de su equipo y sus metas | Lo de su equipo (puede traspasar y asignar tareas dentro de él); edita todas las empresas y contactos |
-| Gerente | Todo | Todo lo comercial; la configuración, solo lectura |
-| Administrador | Todo | Todo, más cuentas, configuración, eliminar y fusionar empresas y contactos, restaurar respaldos y traspasar carteras |
+| Gerente | Todo; además, un aviso cuando se crea, cambia o reinicia una cuenta de gerente | Todo lo comercial, la configuración y las metas; carga inicial, eliminar y fusionar empresas y contactos, iniciar y restaurar los datos, traspasar carteras y descargar la base |
+| Administrador | Solo las cuentas: ningún dato comercial, tampoco empresas ni contactos | Las cuentas: crear, editar, desactivar, reiniciar clave y segundo factor, rol, equipo y clave inicial común |
+
+Quién hace cada función reservada está en una sola tabla, `PERM_FUNCIONES` (`app/permisos.php`).
+Quien lleve la marca «También administra las cuentas» suma solo eso a su rol. Nadie cambia su
+propio rol ni su equipo.
 
 En empresas y contactos queda la trazabilidad: el servidor anota quién creó cada uno
 (`createdBy`) y quién lo cambió por última vez (`updatedBy`, `updatedAt`), y la tabla `cambios`
 guarda cada cambio con la persona, el valor anterior y el nuevo. Eliminarlos o fusionarlos es solo
-del administrador. Metas: cada ejecutivo ve la suya, el subgerente las de su equipo y el gerente
+del gerente. Metas: cada ejecutivo ve la suya, el subgerente las de su equipo y el gerente
 las de todos.
 
 Una actividad o tarea de otra persona sobre un registro que ves (por ejemplo, la gestión de tu
 subgerente en tu oportunidad) también se ve, pero no se cambia. La meta del Excel de presupuesto
-y el detalle del último funnel importado los ven solo el gerente y el administrador.
+y el detalle del último funnel importado los ve solo el gerente.
 
 Lo no permitido no se aplica y vuelve como aviso. Cada fila de `cambios` guarda la persona que
 hizo el cambio, y el historial de cada registro lo muestra en la pantalla.

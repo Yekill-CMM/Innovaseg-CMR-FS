@@ -14,7 +14,7 @@ $TODOS = array_column(EQUIPO_PRUEBA, 0);
 
 echo "1. Lo que ve cada persona (y que nada más sale del servidor)\n";
 $malos = [];
-foreach ($TODOS as $quien) {
+foreach (array_diff($TODOS, ['ad']) as $quien) {
     $v = permVista($full, $ctx($quien)); $json = json_encode($v, JSON_UNESCAPED_UNICODE);
     $alc = alcancePrueba($quien);
     foreach ($TODOS as $duenio) {
@@ -33,7 +33,14 @@ foreach ($TODOS as $quien) {
     if (($todo === '*') !== isset($v->config->metas) || ($todo === '*') !== isset($v->fxLast)) $malos[] = "$quien: meta del presupuesto o funnel completo mal filtrados";
     if ($v->currentUser !== $quien || count($v->users) !== 12) $malos[] = "$quien: usuario de la sesión o directorio";
 }
-$ok(!$malos, 'las 12 cuentas ven exactamente su alcance en prospectos, oportunidades, ofertas, facturas, actas, planes, tareas, actividades, auditoría y metas' . ($malos ? ': ' . implode(' | ', array_slice($malos, 0, 6)) : ''));
+$ok(!$malos, 'las 11 cuentas comerciales ven exactamente su alcance en prospectos, oportunidades, ofertas, facturas, actas, planes, tareas, actividades, auditoría y metas' . ($malos ? ': ' . implode(' | ', array_slice($malos, 0, 6)) : ''));
+$v = permVista($full, $ctx('ad'));
+$ok(array_keys(get_object_vars($v)) === ['users', 'currentUser'] && permAjustesVista($full->config, $ctx('ad')) === null, 'el administrador no recibe nada comercial: ni empresas, ni contactos, ni configuración');
+$f = function ($id) use ($ctx) { return implode(',', array_keys($ctx($id)->puede)); };
+$ok($f('ad') === 'cuentas' && $f('g1') === 'traspaso,config,datos,carga,bajas,avisos,base' && $f('sN') === '' && $f('eN1') === '', 'funciones reservadas: cuentas al administrador, el resto al gerente');
+$ok(!array_filter(PERM_FUNCIONES, function ($r) { return !$r; }), 'ninguna función queda sin responsable');
+$mixto = function ($id) use ($DIR) { foreach ($DIR as $u) if ($u->id === $id) { $u = clone $u; $u->admin = true; return permCtx($u, $DIR); } };
+$ok(isset($mixto('g1')->puede['cuentas'], $mixto('g1')->puede['config']) && array_keys($mixto('eN1')->puede) === ['cuentas'] && json_encode(permVista($full, $mixto('eN1'))->opps) === json_encode(permVista($full, $ctx('eN1'))->opps), 'la marca «También administra las cuentas» suma solo eso: no amplía lo que la persona ve');
 $v = permVista($full, $ctx('eN1'));
 $ok((bool) $por($v->activities, 'A_sN_en_eN1') && !$por(permVista($full, $ctx('eN2'))->activities, 'A_sN_en_eN1'), 'una gestión de la subgerente sobre la oportunidad de Paula la ve Paula, no Tomás');
 $ok(!isset($v->fxLast) && !isset($v->config->metas) && isset($v->config->uf), 'un ejecutivo no recibe el funnel completo ni la meta del presupuesto, sí los parámetros');
@@ -99,12 +106,12 @@ $ok($por($n2->companies, 'C9')->createdBy === 'eN1' && $por($n2->companies, 'C9'
 $ok($por($n3->companies, 'C9')->city === 'Antofagasta' && $av, 'otro ejecutivo ya no la cambia');
 [$n, $av] = $guardar('eN1', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'C1'; })); $v->contacts = array_values(array_filter($v->contacts, function ($c) { return $c->id !== 'K1'; })); });
 $ok((bool) $por($n->companies, 'C1') && (bool) $por($n->contacts, 'K1') && count($av) === 2, 'ni quien la creó elimina una empresa o un contacto');
-foreach (['sN', 'g1'] as $q) { [$n, $av] = $guardar($q, function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'C3'; })); }); if ($por($n->companies, 'C3') === null) break; }
-$ok((bool) $por($n->companies, 'C3'), 'tampoco el subgerente ni el gerente');
-[$n, $av] = $guardar('ad', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'C1'; })); });
-$ok(!$por($n->companies, 'C1') && !$av, 'solo el administrador (la regla de historial la revisa validarBajas aparte)');
+{ [$n, $av] = $guardar('sN', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'C3'; })); }); }
+$ok((bool) $por($n->companies, 'C3'), 'tampoco el subgerente');
+[$n, $av] = $guardar('g1', function ($v) { $v->companies = array_values(array_filter($v->companies, function ($c) { return $c->id !== 'C1'; })); });
+$ok(!$por($n->companies, 'C1') && !$av, 'solo el gerente (la regla de historial la revisa validarBajas aparte)');
 [$n, $av] = $guardar('eN1', function ($v) { $v->fusiones[] = (object) ['id' => 'fu1', 'tabla' => 'companies', 'de' => 'C2', 'a' => 'C1']; });
-$ok(!$n->fusiones, 'y solo el administrador fusiona');
+$ok(!$n->fusiones, 'y solo el gerente fusiona');
 
 echo "4. Subgerente\n";
 [$n, $av] = $guardar('sN', function ($v) use ($por) { $por($v->opps, 'O_eN1')->ownerId = 'eN2'; $por($v->opps, 'O_eN3')->prob = 90; });
@@ -121,10 +128,12 @@ $ok($n->config->uf === 39000 && $n->mode === 'real', 'no cambia la configuració
 echo "5. Gerente y administrador\n";
 [$n, $av] = $guardar('g1', function ($v) use ($por) { $por($v->opps, 'O_eS4')->prob = 10; $por($v->leads, 'L_eN4')->ownerId = 'eS3'; $v->fxLast = (object) ['at' => '2026-11-25']; });
 $ok($por($n->opps, 'O_eS4')->prob === 10 && $por($n->leads, 'L_eN4')->ownerId === 'eS3' && $n->fxLast->at === '2026-11-25' && !$av, 'el gerente cambia y traspasa en todas las subgerencias e importa el funnel');
-[$n, $av] = $guardar('g1', function ($v) { $v->config->uf = 1; });
-$ok($n->config->uf === 39000, 'la configuración es de solo lectura para el gerente');
-[$n, $av] = $guardar('ad', function ($v) { $v->config->uf = 41000; $v->config->targets->eN1 = 5; });
-$ok($n->config->uf === 41000 && $n->config->targets->eN1 === 5 && count((array) $n->config->targets) === 12, 'el administrador cambia la configuración y las metas');
+$err = ''; try { $guardar('ad', function ($v) { $v->config = (object) ['uf' => 1]; $v->companies = []; }); } catch (PermRechazo $e) { $err = $e->getMessage(); }
+$ok($err !== '', 'el administrador no guarda nada: «' . $err . '»');
+[$n, $av] = $guardar('g1', function ($v) use ($por) { $por($v->opps, 'O_eN1')->ownerId = 'ad'; });
+$ok($por($n->opps, 'O_eN1')->ownerId === 'eN1' && $av, 'y nadie le asigna cartera');
+[$n, $av] = $guardar('g1', function ($v) { $v->config->uf = 41000; $v->config->targets->eN1 = 5; });
+$ok($n->config->uf === 41000 && $n->config->targets->eN1 === 5 && count((array) $n->config->targets) === 12, 'el gerente cambia la configuración y las metas');
 
 echo "6. Auditoría, contadores y orden\n";
 [$n, $av] = $guardar('eN1', function ($v) { array_unshift($v->audit, (object) ['id' => 'AUn', 'userId' => 'g1', 'entity' => 'x']); array_pop($v->audit); });
@@ -164,9 +173,9 @@ $ok($por($n->activities, 'A_eN2_emp')->desc === 'Visita' && $av, 'ni la puede pi
 
 echo "8. Historial y recuperación\n";
 $ok(permVeRegistro($ctx('eN1'), $full, 'opps', $por($full->opps, 'O_eN1')) && !permVeRegistro($ctx('eN1'), $full, 'opps', $por($full->opps, 'O_eN2')), 'el historial de un registro solo para quien lo ve');
-$ok(!permVeRegistro($ctx('eN1'), $full, 'doc', (object) []) && permVeRegistro($ctx('g1'), $full, 'doc', (object) []), 'el historial de la configuración, solo gerente y administrador');
+$ok(!permVeRegistro($ctx('eN1'), $full, 'doc', (object) []) && permVeRegistro($ctx('g1'), $full, 'doc', (object) []), 'el historial de la configuración, solo el gerente');
 $ok(permRecupera($ctx('sN'), $full, 'leads', $por($full->leads, 'L_eN2')) && !permRecupera($ctx('sN'), $full, 'leads', $por($full->leads, 'L_eS2')), 'el subgerente recupera lo eliminado de su equipo, no de otro');
-$ok(!permRecupera($ctx('eN1'), $full, 'contacts', $por($full->contacts, 'K1')) && permRecupera($ctx('ad'), $full, 'contacts', $por($full->contacts, 'K1')), 'una empresa o un contacto eliminado lo recupera solo el administrador');
+$ok(!permRecupera($ctx('eN1'), $full, 'contacts', $por($full->contacts, 'K1')) && permRecupera($ctx('g1'), $full, 'contacts', $por($full->contacts, 'K1')) && !permRecupera($ctx('ad'), $full, 'contacts', $por($full->contacts, 'K1')) && !permVeRegistro($ctx('ad'), $full, 'contacts', $por($full->contacts, 'K1')), 'una empresa o un contacto eliminado lo recupera solo el administrador');
 
 echo "8. Mover oportunidades de etapa (Kanban)\n";
 $etapa = function ($n, $id) use ($por) { $o = $por($n->opps, $id); return $o->stage . '/' . ($o->status ?? ''); };
@@ -200,7 +209,7 @@ $ok($etapa($n, 'O_eN1') === 'oferta/perdida' && !$av, 'con motivo y comentario q
 $ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av, '«Postergada» ya no existe: no se guarda');
 [$n, $av] = $guardar('g1', function ($v) { $v->opps[] = (object) ['id' => 'Onueva', 'name' => 'Ganada de entrada', 'ownerId' => 'eN1', 'stage' => 'adjudicada', 'status' => 'ganada']; });
 $ok(!$por($n->opps, 'Onueva') && $av, 'tampoco se crea una oportunidad ya ganada sin sus datos');
-[$n, $av] = $guardar('ad', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->stage = 'adjudicada'; $o->status = 'ganada'; });
-$ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av, 'la regla vale también para el administrador');
+[$n, $av] = $guardar('g1', function ($v) use ($por) { $o = $por($v->opps, 'O_eN1'); $o->stage = 'adjudicada'; $o->status = 'ganada'; });
+$ok($etapa($n, 'O_eN1') === 'oferta/abierta' && $av, 'la regla vale también para el gerente');
 
 exit($fallas ? 1 : 0);

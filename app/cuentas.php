@@ -50,6 +50,25 @@ function ctaEvento($pdo, $usuarioId, $actorId, $evento, $detalle = '', $ip = '')
         ->execute([date('c'), $usuarioId, $actorId, $evento, $detalle, $ip]);
 }
 
+/* ---------- Avisos al gerente sobre cuentas de gerente ----------
+   Quien lleva las cuentas no ve la cartera, pero podría abrirse el paso creando una cuenta de gerente o reiniciando
+   la de otra persona. Eso no se impide (es su trabajo): queda en eventos como «aviso-gerencia» y cada gerente lo ve
+   al entrar hasta que lo marca como leído. Lo visto se guarda por persona en ajustes_cuentas. */
+function ctaAvisoGerencia($pdo, $usuarioId, $actorId, $texto) { ctaEvento($pdo, $usuarioId, $actorId, 'aviso-gerencia', $texto); }
+// Al llegar a gerente por primera vez parte sin avisos anteriores. Si ya lo había sido, conserva lo que tenía pendiente.
+function ctaAvisosDesde($pdo, $id) { $pdo->prepare("INSERT OR IGNORE INTO ajustes_cuentas (k, v) SELECT ?, COALESCE(MAX(n), 0) FROM eventos")->execute(['avisos_visto:' . $id]); }
+function ctaAvisosPendientes($pdo, $id) {
+    $st = $pdo->prepare("SELECT e.n, e.en, e.detalle AS texto, COALESCE(a.nombre, '') AS por FROM eventos e LEFT JOIN usuarios a ON a.id = e.actor_id
+        WHERE e.evento = 'aviso-gerencia' AND COALESCE(e.actor_id, '') <> ? AND e.n > COALESCE((SELECT CAST(v AS INTEGER) FROM ajustes_cuentas WHERE k = ?), 0) ORDER BY e.n DESC LIMIT 20");
+    $st->execute([$id, 'avisos_visto:' . $id]);
+    return array_map(function ($r) { $r['n'] = (int) $r['n']; return $r; }, $st->fetchAll(PDO::FETCH_ASSOC));
+}
+// Nunca más allá del último evento que existe: no se pueden dar por leídos avisos futuros
+function ctaAvisosVistos($pdo, $id, $hasta) {
+    $max = (int) $pdo->query('SELECT COALESCE(MAX(n), 0) FROM eventos')->fetchColumn();
+    $pdo->prepare('INSERT OR REPLACE INTO ajustes_cuentas (k, v) VALUES (?, ?)')->execute(['avisos_visto:' . $id, (string) max(0, min((int) $hasta, $max))]);
+}
+
 /* ---------- Usuarios ---------- */
 function ctaNormUsuario($u) { return strtolower(trim((string) $u)); }
 
@@ -58,7 +77,7 @@ function ctaPublico($r) {
     if (!$r) return null;
     return (object) ['id' => $r['id'], 'usuario' => $r['usuario'], 'name' => $r['nombre'], 'role' => $r['rol'], 'equipo' => (string) $r['equipo'],
         'admin' => (bool) $r['admin'] || $r['rol'] === 'admin', 'activo' => (bool) $r['activo'],
-        'roleLabel' => CTA_ETIQUETAS[$r['rol']] . ((int) $r['admin'] && $r['rol'] !== 'admin' ? ' (administrador)' : '')];
+        'roleLabel' => CTA_ETIQUETAS[$r['rol']] . ((int) $r['admin'] && $r['rol'] !== 'admin' ? ' (administra las cuentas)' : '')];
 }
 function ctaFila($pdo, $id) { $st = $pdo->prepare('SELECT * FROM usuarios WHERE id = ?'); $st->execute([$id]); return $st->fetch(PDO::FETCH_ASSOC) ?: null; }
 function ctaFilaPorUsuario($pdo, $u) { $st = $pdo->prepare('SELECT * FROM usuarios WHERE usuario = ?'); $st->execute([ctaNormUsuario($u)]); return $st->fetch(PDO::FETCH_ASSOC) ?: null; }
@@ -133,6 +152,7 @@ function ctaCrear($pdo, $d, $actorId = null, $id = null, $comun = false) {
     $pdo->prepare('INSERT INTO usuarios (id, usuario, nombre, rol, equipo, admin, activo, clave_hash, clave_temporal, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)')
         ->execute([$id, $v['usuario'], $v['nombre'], $v['rol'], $v['equipo'], $v['admin'], $hash, $ahora, $ahora]);
     ctaEvento($pdo, $id, $actorId, 'cuenta creada', $v['rol'] . ($v['equipo'] !== '' ? ' · ' . $v['equipo'] : ''));
+    if ($v['rol'] === 'gerente') { ctaAvisoGerencia($pdo, $id, $actorId, 'Se creó una cuenta de gerente para ' . $v['nombre'] . '.'); ctaAvisosDesde($pdo, $id); }
     return ['', $id, $clave];
 }
 
@@ -148,6 +168,7 @@ function ctaEditar($pdo, $id, $d, $actorId) {
         'equipo' => isset($d->equipo) ? $d->equipo : $r['equipo'], 'admin' => isset($d->admin) ? $d->admin : (bool) $r['admin']];
     [$err, $v] = ctaValidarDatos($pdo, $base, $id);
     if ($err) return $err;
+    if ($id === $actorId && ($v['rol'] !== $r['rol'] || $v['equipo'] !== (string) $r['equipo'])) return 'No puedes cambiar tu propio rol ni tu equipo. Tiene que hacerlo otra persona que administre las cuentas.';
     $activo = isset($d->activo) ? (!empty($d->activo) ? 1 : 0) : (int) $r['activo'];
     $quedaAdmin = $activo && ($v['admin'] || $v['rol'] === 'admin');
     if (!$quedaAdmin && ctaAdminsActivos($pdo, $id) === 0) return 'Debe quedar al menos un administrador activo.';
@@ -158,25 +179,31 @@ function ctaEditar($pdo, $id, $d, $actorId) {
     foreach (['nombre' => 'nombre', 'rol' => 'rol', 'equipo' => 'equipo', 'admin' => 'admin'] as $k => $c) if ((string) $r[$c] !== (string) $v[$k]) $cambio[] = "$k: {$r[$c]} → {$v[$k]}";
     if ((int) $r['activo'] !== $activo) $cambio[] = $activo ? 'reactivada' : 'desactivada';
     if ($cambio) ctaEvento($pdo, $id, $actorId, 'cuenta editada', implode('; ', $cambio));
+    $era = $r['rol'] === 'gerente'; $es = $v['rol'] === 'gerente';
+    if ($es && !$era) { ctaAvisoGerencia($pdo, $id, $actorId, 'La cuenta de ' . $v['nombre'] . ' pasó a ser de gerente.'); ctaAvisosDesde($pdo, $id); }
+    elseif ($era && !$es) ctaAvisoGerencia($pdo, $id, $actorId, 'La cuenta de ' . $v['nombre'] . ' dejó de ser de gerente.');
+    if ($era && $es && (int) $r['activo'] !== $activo) ctaAvisoGerencia($pdo, $id, $actorId, 'La cuenta de gerente de ' . $v['nombre'] . ' quedó ' . ($activo ? 'activa de nuevo.' : 'desactivada.'));
     return '';
 }
 
 // Clave temporal nueva (la persona elige la suya al entrar). Cierra sus sesiones.
 function ctaReiniciarClave($pdo, $id, $actorId, $comun = false) {
-    if (!ctaFila($pdo, $id)) return [null, 'No existe esa cuenta.'];
+    if (!$r = ctaFila($pdo, $id)) return [null, 'No existe esa cuenta.'];
     [$clave, $hash] = ctaClavePartida($pdo, $comun);
     $pdo->prepare('UPDATE usuarios SET clave_hash = ?, clave_temporal = 1, fallos = 0, bloqueado_hasta = 0, actualizado_en = ? WHERE id = ?')
         ->execute([$hash, date('c'), $id]);
     ctaCerrarSesiones($pdo, $id);
     ctaEvento($pdo, $id, $actorId, $clave === '' ? 'vuelve a la clave inicial común' : 'clave temporal entregada');
+    if ($r['rol'] === 'gerente') ctaAvisoGerencia($pdo, $id, $actorId, 'Se reinició la clave de la cuenta de gerente de ' . $r['nombre'] . '.');
     return [$clave, ''];
 }
 // Quita el segundo factor: la persona lo vuelve a activar en su próximo ingreso. Cierra sus sesiones.
 function ctaReiniciarSegundoFactor($pdo, $id, $actorId) {
-    if (!ctaFila($pdo, $id)) return 'No existe esa cuenta.';
+    if (!$r = ctaFila($pdo, $id)) return 'No existe esa cuenta.';
     $pdo->prepare('UPDATE usuarios SET totp_secreto = NULL, totp_activo = 0, totp_ultimo = 0, actualizado_en = ? WHERE id = ?')->execute([date('c'), $id]);
     ctaCerrarSesiones($pdo, $id);
     ctaEvento($pdo, $id, $actorId, 'segundo factor reiniciado');
+    if ($r['rol'] === 'gerente') ctaAvisoGerencia($pdo, $id, $actorId, 'Se reinició el segundo factor de la cuenta de gerente de ' . $r['nombre'] . '.');
     return '';
 }
 function ctaCambiarClave($pdo, $id, $nueva) {
