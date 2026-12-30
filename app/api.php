@@ -1084,7 +1084,7 @@ if ($accion === 'cambiar-clave') {
 
 /* ---------- Administración de cuentas (solo administrador) ----------
    GET  ?accion=usuarios → cuentas con su estado
-   POST ?accion=usuarios {op: crear | editar | clave | segundo-factor | traspasar, …} */
+   POST ?accion=usuarios {op: crear | editar | clave | clave-inicial | segundo-factor | traspasar, …} */
 if ($accion === 'usuarios') {
     if (!$CTX->admin) responder(403, ['error' => 'Solo el administrador administra las cuentas.']);
     if ($metodo === 'GET') {
@@ -1095,16 +1095,16 @@ if ($accion === 'usuarios') {
             $p->bloqueada = (int) $r['bloqueado_hasta'] > time(); $p->ultimoIngreso = $r['ultimo_ingreso'];
             $out[] = $p;
         }
-        responder(200, ['usuarios' => $out, 'roles' => CTA_ETIQUETAS]);
+        responder(200, ['usuarios' => $out, 'roles' => CTA_ETIQUETAS, 'claveInicial' => ctaInicialHash($CTA) !== '']);
     }
     if ($metodo !== 'POST') responder(405, ['error' => 'Método no permitido.']);
     $in = json_decode((string) file_get_contents('php://input'));
     $op = is_object($in) && isset($in->op) ? (string) $in->op : '';
     $id = is_object($in) && isset($in->id) ? (string) $in->id : '';
     if ($op === 'crear') {
-        [$e, $nid, $temp] = ctaCrear($CTA, $in, $YO->id);
+        [$e, $nid, $temp] = ctaCrear($CTA, $in, $YO->id, null, true);
         if ($e) responder(400, ['error' => $e]);
-        responder(200, ['ok' => true, 'id' => $nid, 'claveTemporal' => $temp]);
+        responder(200, ['ok' => true, 'id' => $nid, 'claveTemporal' => $temp, 'comun' => $temp === '']);
     }
     if ($op === 'editar') {
         if ($id === $YO->id && isset($in->activo) && empty($in->activo)) responder(400, ['error' => 'No puedes desactivar tu propia cuenta.']);
@@ -1113,9 +1113,14 @@ if ($accion === 'usuarios') {
         responder(200, ['ok' => true]);
     }
     if ($op === 'clave') {
-        [$temp, $e] = ctaReiniciarClave($CTA, $id, $YO->id);
+        [$temp, $e] = ctaReiniciarClave($CTA, $id, $YO->id, true);
         if ($e) responder(400, ['error' => $e]);
-        responder(200, ['ok' => true, 'claveTemporal' => $temp]);
+        responder(200, ['ok' => true, 'claveTemporal' => $temp, 'comun' => $temp === '']);
+    }
+    if ($op === 'clave-inicial') {   // {clave}: la fija; vacía: la quita
+        $e = ctaFijarInicial($CTA, isset($in->clave) && is_string($in->clave) ? $in->clave : '', $YO->id);
+        if ($e) responder(400, ['error' => $e]);
+        responder(200, ['ok' => true]);
     }
     if ($op === 'segundo-factor') {
         $e = ctaReiniciarSegundoFactor($CTA, $id, $YO->id);

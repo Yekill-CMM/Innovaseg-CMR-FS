@@ -92,8 +92,10 @@ prueba. La primera persona que entra crea al administrador:
 
 1. Abre https://crm.innovaseg.cl. Sale «Entrar al CRM».
 2. Escribe el usuario que quieras para el administrador (por ejemplo admin) y
-   la clave que vas a usar: al menos 10 caracteres, con letras y números.
-3. El CRM crea la cuenta con esos datos y te pide activar el segundo factor con
+   la clave inicial (al menos 10 caracteres). Esa clave queda como inicial
+   común: con ella parten también las cuentas que crees después.
+3. El CRM crea la cuenta, te pide elegir una clave propia (al menos 10
+   caracteres, con letras y números) y luego activar el segundo factor con
    una aplicación de autenticación (Google Authenticator, Microsoft
    Authenticator o similar). Escanea o copia la clave que muestra y escribe el
    código de 6 dígitos.
@@ -113,7 +115,9 @@ directorios mientras tanto, y quita la protección al terminar.
    ni oportunidades, y nunca muestra datos de ejemplo.
 2. Para traer una cartera existente: Configuración > «Restaurar respaldo».
 3. En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario, rol
-   y subgerencia. Cada una recibe su clave temporal para entregarla a la persona.
+   y subgerencia. Cada una parte con la clave inicial común y la persona la
+   cambia en su primer ingreso. Ahí mismo, «Clave inicial común» la cambia o la
+   quita; sin ella, cada cuenta nueva recibe una clave temporal distinta.
 
 
 7. COMPRUEBA QUE QUEDÓ PROTEGIDO
@@ -140,6 +144,9 @@ al entrar): crea en crm-fs-privado un archivo reiniciar-admin.txt
 vacío para «admin») y abre el CRM. Sale un aviso; en crm-fs-privado aparece
 clave-admin.txt con una clave temporal nueva, la carpeta que el CRM está usando
 y las cuentas que hay. Entra con esa clave y borra clave-admin.txt.
+Si prefieres elegir tú la clave, escríbela en la segunda línea del archivo, bajo
+el usuario: la cuenta parte con ella, te pide cambiarla al entrar y queda como
+clave inicial común para las demás cuentas.
 
 Respaldos: el CRM guarda uno por hora (últimos 3 días) y uno por día (último
 mes) en crm-fs-privado/app/datos/historial. Igual conviene bajar una copia de
