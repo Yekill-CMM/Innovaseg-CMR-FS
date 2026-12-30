@@ -8,6 +8,9 @@
      primer ingreso, antes de ver cualquier dato.
    - Las claves se guardan con password_hash. Una clave temporal (la que entrega el
      administrador al crear la cuenta o al reiniciarla) obliga a elegir una propia.
+   - El administrador puede fijar una clave inicial común: todas las cuentas nuevas o
+     reiniciadas parten con ella, también las de administrador, y cada persona la cambia
+     en su primer ingreso. En la base queda solo su hash.
    - La sesión es una cookie HttpOnly y SameSite=Strict; en la base solo queda el
      hash del token. Dura CRM_SESION_HORAS (12 por defecto) y se cierra sola tras
      CRM_SESION_INACTIVA_HORAS (4) sin uso.
@@ -38,6 +41,7 @@ function ctaAbrir($dir) {
     $pdo->exec('CREATE INDEX IF NOT EXISTS sesiones_usuario ON sesiones (usuario_id)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS eventos (
         n INTEGER PRIMARY KEY AUTOINCREMENT, en TEXT NOT NULL, usuario_id TEXT, actor_id TEXT, evento TEXT NOT NULL, detalle TEXT, ip TEXT)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS ajustes_cuentas (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     return $pdo;
 }
 
@@ -78,6 +82,26 @@ function ctaValidarClave($c) {
     return '';
 }
 
+/* ---------- Clave inicial común ---------- */
+function ctaInicialHash($pdo) { return (string) $pdo->query("SELECT v FROM ajustes_cuentas WHERE k = 'clave_inicial'")->fetchColumn(); }
+// Fija la clave inicial común, o la quita con ''. Vale para las cuentas que se creen o reinicien desde ahora.
+function ctaFijarInicial($pdo, $clave, $actorId) {
+    $clave = (string) $clave;
+    if ($clave !== '' && mb_strlen($clave) < 10) return 'La clave inicial debe tener al menos 10 caracteres.';
+    if (mb_strlen($clave) > 200) return 'La clave es demasiado larga.';
+    if ($clave === '') $pdo->exec("DELETE FROM ajustes_cuentas WHERE k = 'clave_inicial'");
+    else $pdo->prepare("INSERT OR REPLACE INTO ajustes_cuentas (k, v) VALUES ('clave_inicial', ?)")->execute([password_hash($clave, PASSWORD_DEFAULT)]);
+    ctaEvento($pdo, null, $actorId, $clave === '' ? 'clave inicial común quitada' : 'clave inicial común fijada');
+    return '';
+}
+// Clave con que parte una cuenta: [clave para mostrar ('' si es la inicial común), hash]
+function ctaClavePartida($pdo, $comun) {
+    $h = $comun ? ctaInicialHash($pdo) : '';
+    if ($h !== '') return ['', $h];
+    $clave = ctaClaveTemporal();
+    return [$clave, password_hash($clave, PASSWORD_DEFAULT)];
+}
+
 // Valida los datos de una cuenta. Devuelve [error, datos normalizados]
 function ctaValidarDatos($pdo, $d, $id = null) {
     $usuario = ctaNormUsuario(isset($d->usuario) ? $d->usuario : '');
@@ -99,14 +123,15 @@ function ctaValidarDatos($pdo, $d, $id = null) {
     return ['', ['usuario' => $usuario, 'nombre' => $nombre, 'rol' => $rol, 'equipo' => $equipo, 'admin' => $rol === 'admin' ? 1 : $admin]];
 }
 
-// Crea una cuenta con clave temporal. Devuelve [error, id, clave temporal]
-function ctaCrear($pdo, $d, $actorId = null, $id = null) {
+// Crea una cuenta con clave temporal. Devuelve [error, id, clave temporal]. Con $comun usa la clave inicial
+// común, si está fijada (y la clave vuelve '').
+function ctaCrear($pdo, $d, $actorId = null, $id = null, $comun = false) {
     [$err, $v] = ctaValidarDatos($pdo, $d);
     if ($err) return [$err, null, null];
     $id = $id ?: 'u' . bin2hex(random_bytes(5));
-    $clave = ctaClaveTemporal(); $ahora = date('c');
+    [$clave, $hash] = ctaClavePartida($pdo, $comun); $ahora = date('c');
     $pdo->prepare('INSERT INTO usuarios (id, usuario, nombre, rol, equipo, admin, activo, clave_hash, clave_temporal, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)')
-        ->execute([$id, $v['usuario'], $v['nombre'], $v['rol'], $v['equipo'], $v['admin'], password_hash($clave, PASSWORD_DEFAULT), $ahora, $ahora]);
+        ->execute([$id, $v['usuario'], $v['nombre'], $v['rol'], $v['equipo'], $v['admin'], $hash, $ahora, $ahora]);
     ctaEvento($pdo, $id, $actorId, 'cuenta creada', $v['rol'] . ($v['equipo'] !== '' ? ' · ' . $v['equipo'] : ''));
     return ['', $id, $clave];
 }
@@ -137,13 +162,13 @@ function ctaEditar($pdo, $id, $d, $actorId) {
 }
 
 // Clave temporal nueva (la persona elige la suya al entrar). Cierra sus sesiones.
-function ctaReiniciarClave($pdo, $id, $actorId) {
+function ctaReiniciarClave($pdo, $id, $actorId, $comun = false) {
     if (!ctaFila($pdo, $id)) return [null, 'No existe esa cuenta.'];
-    $clave = ctaClaveTemporal();
+    [$clave, $hash] = ctaClavePartida($pdo, $comun);
     $pdo->prepare('UPDATE usuarios SET clave_hash = ?, clave_temporal = 1, fallos = 0, bloqueado_hasta = 0, actualizado_en = ? WHERE id = ?')
-        ->execute([password_hash($clave, PASSWORD_DEFAULT), date('c'), $id]);
+        ->execute([$hash, date('c'), $id]);
     ctaCerrarSesiones($pdo, $id);
-    ctaEvento($pdo, $id, $actorId, 'clave temporal entregada');
+    ctaEvento($pdo, $id, $actorId, $clave === '' ? 'vuelve a la clave inicial común' : 'clave temporal entregada');
     return [$clave, ''];
 }
 // Quita el segundo factor: la persona lo vuelve a activar en su próximo ingreso. Cierra sus sesiones.
@@ -156,6 +181,7 @@ function ctaReiniciarSegundoFactor($pdo, $id, $actorId) {
 }
 function ctaCambiarClave($pdo, $id, $nueva) {
     $e = ctaValidarClave($nueva); if ($e) return $e;
+    $h = ctaInicialHash($pdo); if ($h !== '' && password_verify((string) $nueva, $h)) return 'Esa es la clave inicial que comparten todos. Elige una propia.';
     $pdo->prepare('UPDATE usuarios SET clave_hash = ?, clave_temporal = 0, actualizado_en = ? WHERE id = ?')->execute([password_hash($nueva, PASSWORD_DEFAULT), date('c'), $id]);
     ctaEvento($pdo, $id, $id, 'clave cambiada');
     return '';

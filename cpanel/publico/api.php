@@ -9,14 +9,17 @@
    las cuentas y los respaldos nunca quedan al alcance del navegador.
 
    Primer acceso: mientras no exista ninguna cuenta, el primer ingreso en la pantalla
-   «Entrar al CRM» crea al administrador con el usuario y la clave que se escriban ahí
-   (al menos 10 caracteres, con letras y números). Enseguida se pide activar el segundo
-   factor. Desde que existe una cuenta, esto queda cerrado.
+   «Entrar al CRM» crea al administrador con el usuario que se escriba ahí, y la clave
+   (al menos 10 caracteres) queda como clave inicial común: con ella parten también las
+   demás cuentas. Enseguida se pide elegir una clave propia y activar el segundo factor.
+   Desde que existe una cuenta, esto queda cerrado.
 
    Reiniciar la clave del administrador sin Terminal: crea en crm-fs-privado un archivo
    llamado reiniciar-admin.txt (con el usuario adentro, o vacío para «admin») y abre el
    CRM. El puente deja una clave temporal nueva en crm-fs-privado/clave-admin.txt, borra
    reiniciar-admin.txt y la cuenta pide clave propia y segundo factor al entrar.
+   Si el archivo trae una segunda línea, esa es la clave: la cuenta parte con ella y queda
+   fijada como clave inicial común para las demás.
 
    Si moviste la carpeta privada a otro lugar, escribe su ruta completa aquí:
        $CRM_PRIVADO = '/home/usuario/crm-fs-privado';
@@ -58,7 +61,8 @@ if ($priv && (strpos($priv . '/', '/public_html/') !== false || ($raizWeb && str
 // Reinicio de la clave del administrador pedido desde el administrador de archivos (ver arriba).
 $disparo = rtrim($CRM_PRIVADO, '/') . '/reiniciar-admin.txt';
 if (is_file($disparo) && is_file(rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php')) {
-    $usuario = strtolower(trim((string) @file_get_contents($disparo)));
+    $lineas = preg_split('/\R/', trim(preg_replace('/^\xEF\xBB\xBF/', '', (string) @file_get_contents($disparo))));
+    $usuario = strtolower(trim($lineas[0])); $inicial = trim($lineas[1] ?? '');
     if ($usuario === '' || !preg_match('/^[a-z0-9._@-]{3,60}$/', $usuario)) $usuario = 'admin';
     @unlink($disparo);
     if (!is_file($disparo)) {   // una sola vez: si no se pudo borrar, no se hace nada
@@ -69,18 +73,19 @@ if (is_file($disparo) && is_file(rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php'))
             require rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php';
             $pdo = ctaAbrir(rtrim($CRM_PRIVADO, '/') . '/app/datos');
             if (!$pdo) throw new Exception('Falta SQLite en el PHP del hosting (pdo_sqlite).');
+            if ($inicial !== '' && ($e = ctaFijarInicial($pdo, $inicial, null))) throw new Exception($e);
             $fila = ctaFilaPorUsuario($pdo, $usuario);
             if (!$fila) {
-                [$e, $id, $clave] = ctaCrear($pdo, (object) ['usuario' => $usuario, 'nombre' => 'Administrador', 'rol' => 'admin', 'equipo' => '', 'admin' => true]);
+                [$e, $id, $clave] = ctaCrear($pdo, (object) ['usuario' => $usuario, 'nombre' => 'Administrador', 'rol' => 'admin', 'equipo' => '', 'admin' => true], null, null, $inicial !== '');
                 if ($e) throw new Exception($e);
                 $txt .= "No existía la cuenta «{$usuario}»: se creó como administrador.\n";
             } else {
-                [$clave, $e] = ctaReiniciarClave($pdo, $fila['id'], null);
+                [$clave, $e] = ctaReiniciarClave($pdo, $fila['id'], null, $inicial !== '');
                 if ($e) throw new Exception($e);
                 ctaReiniciarSegundoFactor($pdo, $fila['id'], null);
                 $txt .= "Cuenta «{$usuario}»: clave y segundo factor reiniciados, bloqueo quitado.\n";
             }
-            $txt .= "Usuario: $usuario\nClave temporal: $clave\n\nAl entrar se pide una clave propia y activar el segundo factor.\nBorra este archivo cuando hayas entrado.\n\nCuentas en esta carpeta:\n";
+            $txt .= "Usuario: $usuario\nClave temporal: " . ($clave !== '' ? $clave : 'la que escribiste en reiniciar-admin.txt (quedó como clave inicial común)') . "\n\nAl entrar se pide una clave propia y activar el segundo factor.\nBorra este archivo cuando hayas entrado.\n\nCuentas en esta carpeta:\n";
             foreach ($pdo->query('SELECT usuario, rol, activo FROM usuarios ORDER BY usuario') as $r) $txt .= "  {$r['usuario']} ({$r['rol']}" . ((int) $r['activo'] ? '' : ', desactivada') . ")\n";
             $msg = 'Clave del administrador reiniciada. Ábrela en crm-fs-privado/clave-admin.txt y vuelve a cargar la página.';
         } catch (Throwable $x) {
@@ -116,19 +121,17 @@ if (($_GET['accion'] ?? '') === 'entrar' && ($_SERVER['REQUEST_METHOD'] ?? '') =
             if ($contar() === 0) {   // otra vez, ya con el candado: nadie se adelantó
                 date_default_timezone_set('America/Santiago');
                 require rtrim($CRM_PRIVADO, '/') . '/app/cuentas.php';
-                $e = ctaValidarClave($in->clave);
-                if ($e) { flock($lock, LOCK_UN); $responder(400, ['error' => "Primer acceso: estás creando la cuenta de administrador. $e"]); }
                 $pdo = ctaAbrir($dirDatos);
                 if (!$pdo) { flock($lock, LOCK_UN); $responder(500, ['error' => 'Falta SQLite en el PHP del hosting (pdo_sqlite).']); }
-                [$e, $id] = ctaCrear($pdo, (object) ['usuario' => $in->usuario, 'nombre' => 'Administrador', 'rol' => 'admin', 'equipo' => '', 'admin' => true]);
+                $e = (string) $in->clave === '' ? 'Escribe una clave.' : ctaFijarInicial($pdo, $in->clave, null);
                 if ($e) { flock($lock, LOCK_UN); $responder(400, ['error' => "Primer acceso: estás creando la cuenta de administrador. $e"]); }
-                $e = ctaCambiarClave($pdo, $id, $in->clave);
-                if ($e) { $pdo->prepare('DELETE FROM usuarios WHERE id = ?')->execute([$id]); flock($lock, LOCK_UN); $responder(400, ['error' => $e]); }
+                [$e, $id] = ctaCrear($pdo, (object) ['usuario' => $in->usuario, 'nombre' => 'Administrador', 'rol' => 'admin', 'equipo' => '', 'admin' => true], null, null, true);
+                if ($e) { flock($lock, LOCK_UN); $responder(400, ['error' => "Primer acceso: estás creando la cuenta de administrador. $e"]); }
                 @file_put_contents("$dirDatos/instalacion.log", date('c') . ' Primer acceso: se creó la cuenta de administrador «' . ctaNormUsuario($in->usuario) . '» desde ' . ($_SERVER['REMOTE_ADDR'] ?? '?') . "\n", FILE_APPEND);
                 $pdo = null;
             }
             flock($lock, LOCK_UN); fclose($lock);
-            // Se repite la misma petición: ahora la atiende la API normal, que pide activar el segundo factor.
+            // Se repite la misma petición: ahora la atiende la API normal, que pide elegir una clave propia.
             header('Location: ' . ($_SERVER['REQUEST_URI'] ?? 'api.php?accion=entrar'), true, 307);
             exit;
         }

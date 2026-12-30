@@ -165,4 +165,32 @@ $ok($c === 200 && count($r->oportunidades_abiertas) === 1 && strpos(json_encode(
 [$c] = $req('GET', '?accion=leer', null, '', ['X-CRM-Clave: ' . $CLAVE_AG]);
 $ok($c === 403, 'con la clave del agente no se leen los datos completos');
 
+echo "10. Clave inicial común\n";
+$INI = '9876543210#';   // sin letras: a la inicial no se le exigen, a la propia sí
+$entra = function ($u, $k) use ($req) { return $req('POST', '?accion=entrar', ['usuario' => $u, 'clave' => $k]); };
+$crea = function ($u, $mas = []) use ($req, &$S) { return $req('POST', '?accion=usuarios', $mas + ['op' => 'crear', 'usuario' => $u, 'nombre' => $u, 'rol' => 'ejecutivo', 'equipo' => 'Sur'], $S['ad']); };
+[$c] = $req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => $INI], $S['g1']);
+[$c2] = $req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => 'corta#1'], $S['ad']);
+$ok($c === 403 && $c2 === 400 && ctaInicialHash($CTA) === '', 'solo el administrador la fija, con 10 caracteres o más');
+[$c] = $req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => $INI], $S['ad']);
+[, $l] = $req('GET', '?accion=usuarios', null, $S['ad']);
+$ok($c === 200 && $l->claveInicial === true && strpos(json_encode($l), $INI) === false && strpos(ctaInicialHash($CTA), $INI) === false, 'queda fijada; se guarda solo su hash y no vuelve a la pantalla');
+[$c, $a] = $crea('comun.uno'); [$c2, $b] = $crea('admin.dos', ['rol' => 'admin']); [$c3, $r] = $entra('admin.dos', $INI);
+$ok($c === 200 && $a->comun && $a->claveTemporal === '' && $c2 === 200 && $b->comun && $c3 === 200 && $r->paso === 'nueva-clave', 'todas las cuentas nuevas parten con ella, también un administrador');
+[$c, $r, $tok] = $entra('comun.uno', $INI);
+[$c2] = $req('POST', '?accion=entrar', ['desafio' => $r->desafio, 'nueva_clave' => $INI]);
+[$c4] = $req('POST', '?accion=entrar', ['desafio' => $r->desafio, 'codigo' => '000000']);
+[$c3, $y] = $req('POST', '?accion=entrar', ['desafio' => $r->desafio, 'nueva_clave' => 'Propia-de-uno-2027']);
+$ok($c === 200 && $r->paso === 'nueva-clave' && !$tok && $c2 === 400 && $c4 === 400 && $c3 === 200 && $y->paso === 'activar', 'el primer ingreso obliga a cambiarla por otra y luego activa el segundo factor');
+[$c] = $entra('comun.uno', $INI);
+$ok($c === 401, 'después, la común ya no abre esa cuenta');
+[$c, $x] = $req('POST', '?accion=usuarios', ['op' => 'clave', 'id' => $a->id], $S['ad']); [, $r] = $entra('comun.uno', $INI);
+$ok($c === 200 && $x->comun && ($r->paso ?? '') === 'nueva-clave', 'al reiniciar la clave, la cuenta parte de nuevo con la común');
+$req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => 'Comun-con-letras-1'], $S['ad']);
+[$c, $x] = $req('POST', '?accion=cambiar-clave', ['actual' => CLAVE_PRUEBA, 'nueva' => 'Comun-con-letras-1'], $S['g1']);
+$ok($c === 400 && strpos($x->error, 'comparten') !== false, 'nadie puede dejar la común como clave propia');
+$req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => ''], $S['ad']);
+[, $x] = $crea('sin.comun');
+$ok(!$x->comun && strlen($x->claveTemporal) >= 14, 'al quitarla, cada cuenta nueva vuelve a recibir una temporal propia');
+
 exit($fallas ? 1 : 0);

@@ -21,7 +21,7 @@ function base(){
 }
 // srv.sesion: null (sin sesión) o id de la persona. srv.pasos: respuestas del ingreso, en orden.
 function abrir({sesion=null,data,local,localUsuario,pend,pasos=[],avisos=null}){
- const srv={sesion,rev:5,data:JSON.parse(JSON.stringify(data)),posts:[],entradas:[],cabeceras:[],pasos:[...pasos],avisos};
+ const srv={sesion,rev:5,data:JSON.parse(JSON.stringify(data)),posts:[],usuarios:[],entradas:[],cabeceras:[],pasos:[...pasos],avisos};
  const vc=new VirtualConsole();const errores=[];vc.on('jsdomError',e=>{if(!/Could not parse CSS|Not implemented/i.test(String(e.message)))errores.push(e.message)});
  const dom=new JSDOM(HTML,{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/',virtualConsole:vc,beforeParse(w){
   if(local){w.localStorage.setItem(KEY,JSON.stringify(local));w.localStorage.setItem(KEY+'-rev','5');if(pend)w.localStorage.setItem(KEY+'-pend','1')}
@@ -34,7 +34,8 @@ function abrir({sesion=null,data,local,localUsuario,pend,pasos=[],avisos=null}){
    else if(!srv.sesion){st=401;j={error:'Inicia sesión con tu usuario.',sesion:false}}
    else if(m==='GET'&&/accion=leer/.test(q))j={rev:srv.rev,savedAt:srv.data.savedAt,data:vista(),ajustes:null,yo:USUARIOS.find(u=>u.id===srv.sesion),usuarios:USUARIOS};
    else if(m==='GET'&&/accion=rev/.test(q))j={rev:srv.rev};
-   else if(m==='GET'&&/accion=usuarios/.test(q))j={usuarios:USUARIOS.map(u=>Object.assign({usuario:u.id+'@prueba.cl',segundoFactor:true,claveTemporal:u.id==='eS1',bloqueada:false,ultimoIngreso:null},u))};
+   else if(m==='GET'&&/accion=usuarios/.test(q))j={claveInicial:!!srv.inicial,usuarios:USUARIOS.map(u=>Object.assign({usuario:u.id+'@prueba.cl',segundoFactor:true,claveTemporal:u.id==='eS1',bloqueada:false,ultimoIngreso:null},u))};
+   else if(m==='POST'&&/accion=usuarios/.test(q)){const b=JSON.parse(o.body);srv.usuarios.push(b);if(b.op==='clave-inicial')srv.inicial=b.clave;j={ok:true,claveTemporal:srv.inicial?'':'abcd-efghi-jklmn',comun:!!srv.inicial}}
    else if(m==='GET')st=404,j={};
    else if(m==='POST'&&!/accion=/.test(q)){const b=JSON.parse(o.body);srv.posts.push(b);srv.rev++;
     if(srv.avisos){j={rev:srv.rev,avisos:srv.avisos,data:vista()};srv.avisos=null}else if(b.cambios){aplicarCambios(srv.data,b.cambios);j={rev:srv.rev,registros:[],doc:{}}}else{srv.data=b.data;j={rev:srv.rev,data:vista()}}}
@@ -109,6 +110,11 @@ const enviar=async(t,form,valores)=>{const fm=t.w.document.querySelector(`form[d
  ok(/Usuarios y equipos/.test(txt)&&/Javier Núñez/.test(txt)&&/Clave temporal/.test(txt)&&!t.w.document.querySelector('form[data-form="config"] fieldset[disabled]'),'el administrador ve las cuentas con su estado y cambia la configuración');
  t.E(`ACTIONS.ctaNueva()`);
  ok(!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="usuario"]')&&!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="equipo"]'),'y crea cuentas con rol y equipo');
+
+ t.E(`ACTIONS.ctaInicial()`);await enviar(t,'ctaInicial',{clave:'9876543210#'});
+ ok(/Sin clave inicial común/.test(txt)&&t.srv.usuarios.some(b=>b.op==='clave-inicial'&&b.clave==='9876543210#')&&/Clave inicial común activa/.test(t.w.document.querySelector('#main').textContent),'fija la clave inicial común desde Usuarios y equipos');
+ t.E(`ACTIONS.ctaNueva()`);await enviar(t,'ctaCrear',{nombre:'Persona X',usuario:'persona.x',equipo:'Sur'});
+ ok(/Persona X entra con la clave inicial común/.test(t.modal())&&!t.w.document.querySelector('[data-temporal]'),'y al crear una cuenta avisa que parte con ella');
 
  console.log('6. Cerrar sesión');
  t=abrir({sesion:'eN1',data:B});await espera(800);

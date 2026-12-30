@@ -1203,7 +1203,7 @@ function avisoConexion(){
 /* ---------- Cuentas por persona ----------
    Entrar: usuario y clave → (clave propia si la actual es temporal) → código de 6 dígitos de la aplicación de
    autenticación (la primera vez se activa con la clave secreta que entrega el servidor). */
-const SES={yo:null,desafio:'',cuentas:null};
+const SES={yo:null,desafio:'',cuentas:null,inicial:false};
 const primerNombre=n=>String(n||'').split(' ')[0];
 function pedirEntrada(msg){
  SES.desafio='';
@@ -1255,7 +1255,7 @@ function formMiClave(){
 }
 /* Administración de cuentas (solo administrador) */
 const ROLES_CTA=[['ejecutivo','Ejecutivo comercial'],['subgerente','Subgerente comercial'],['gerente','Gerente comercial'],['admin','Administrador']];
-async function cargarCuentas(){SES.cuentas='cargando';let r;try{r=await api('GET','?accion=usuarios')}catch(e){r={status:0,j:null}}SES.cuentas=r.status===200&&r.j?r.j.usuarios:{error:(r.j&&r.j.error)||'No se pudo leer la lista de cuentas.'};if(currentView()==='config')render()}
+async function cargarCuentas(){SES.cuentas='cargando';let r;try{r=await api('GET','?accion=usuarios')}catch(e){r={status:0,j:null}}if(r.status===200&&r.j)SES.inicial=!!r.j.claveInicial;SES.cuentas=r.status===200&&r.j?r.j.usuarios:{error:(r.j&&r.j.error)||'No se pudo leer la lista de cuentas.'};if(currentView()==='config')render()}
 function seccionCuentas(){
  if(STORE.mode!=='servidor'||!esAdmin())return '';
  if(SES.cuentas===null){setTimeout(cargarCuentas,0);return '<div class="section"><h2>Usuarios y equipos</h2><p class="muted sm">Cargando…</p></div>'}
@@ -1265,8 +1265,9 @@ function seccionCuentas(){
  return `<div class="section"><h2>Usuarios y equipos</h2><p class="muted sm" style="margin:0 0 8px">Cada persona entra con su usuario, su clave y un código de su aplicación de autenticación. Ve lo suyo; el subgerente, además, lo de su equipo; el gerente y el administrador, todo.</p>
  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Equipo</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>
  ${L.map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.usuario)}</td><td>${esc(u.roleLabel)}</td><td>${esc(u.equipo||'—')}</td><td>${estado(u)}</td><td>${u.ultimoIngreso?esc(new Date(u.ultimoIngreso).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})):'—'}</td>
- <td style="white-space:nowrap"><button class="btn sm" data-action="ctaEditar" data-id="${esc(u.id)}">Editar</button> <button class="btn sm" data-action="ctaClave" data-id="${esc(u.id)}">Clave temporal</button> <button class="btn sm" data-action="ctaFactor" data-id="${esc(u.id)}">Reiniciar 2.º factor</button></td></tr>`).join('')}
- </tbody></table></div><div class="d-actions" style="margin-top:8px"><button class="btn pri" data-action="ctaNueva">Nueva cuenta</button><button class="btn" data-action="ctaTraspaso">Traspasar cartera</button></div></div>`;
+ <td style="white-space:nowrap"><button class="btn sm" data-action="ctaEditar" data-id="${esc(u.id)}">Editar</button> <button class="btn sm" data-action="ctaClave" data-id="${esc(u.id)}">Reiniciar clave</button> <button class="btn sm" data-action="ctaFactor" data-id="${esc(u.id)}">Reiniciar 2.º factor</button></td></tr>`).join('')}
+ </tbody></table></div><div class="d-actions" style="margin-top:8px"><button class="btn pri" data-action="ctaNueva">Nueva cuenta</button><button class="btn" data-action="ctaTraspaso">Traspasar cartera</button><button class="btn" data-action="ctaInicial">Clave inicial común</button></div>
+ <p class="muted sm" style="margin:8px 0 0">${SES.inicial?'Clave inicial común activa: las cuentas nuevas y las reiniciadas parten con ella, y cada persona la cambia en su primer ingreso.':'Sin clave inicial común: cada cuenta nueva recibe su propia clave temporal.'}</p></div>`;
 }
 function formCuenta(u){
  const eq=[...new Set((Array.isArray(SES.cuentas)?SES.cuentas:[]).map(x=>x.equipo).filter(Boolean))];
@@ -1282,6 +1283,15 @@ function formCuenta(u){
 function mostrarTemporal(nombre,clave){
  openModal(`<h1 style="font-size:20px">Clave temporal de ${esc(nombre)}</h1><p class="sub sm">Entrégasela por un medio seguro. Se muestra solo esta vez: al entrar, la persona elige su clave y activa el segundo factor.</p>
  <p style="font:600 18px/1.5 ui-monospace,Menlo,monospace;background:var(--surface-2,#F2F4F7);border-radius:8px;padding:10px 12px;margin:10px 0" data-temporal>${esc(clave)}</p><div class="form-foot"><button class="btn pri" data-action="closeModal">Listo</button></div>`);
+}
+function mostrarPartida(nombre,j){
+ if(!j.comun)return mostrarTemporal(nombre,j.claveTemporal);
+ openModal(`<h1 style="font-size:20px">${esc(nombre)} entra con la clave inicial común</h1><p class="sub sm">Avísale su usuario y esa clave. Al entrar elige una propia y activa el segundo factor.</p><div class="form-foot"><button class="btn pri" data-action="closeModal">Listo</button></div>`);
+}
+function formInicial(){
+ openModal(`<h1 style="font-size:20px">Clave inicial común</h1><p class="sub sm">Con ella parten las cuentas nuevas y las que reinicies. Cada persona la cambia por una propia en su primer ingreso.</p>
+ <form data-form="ctaInicial" style="margin-top:12px"><div class="fgrid"><label class="f full">Clave inicial<input name="clave" required minlength="10" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"></label></div>
+ <p class="sm muted">Al menos 10 caracteres. No se vuelve a mostrar: anótala.</p><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button>${SES.inicial?'<button type="button" class="btn danger" data-action="ctaInicialQuitar">Quitarla</button>':''}<button class="btn pri" type="submit">Guardar</button></div></form>`);
 }
 async function opCuenta(body){let r;try{r=await api('POST','?accion=usuarios',body)}catch(e){r={status:0,j:{error:'No se pudo contactar al servidor.'}}}return r}
 document.addEventListener('visibilitychange',refreshFromRemote);
@@ -2786,8 +2796,10 @@ const ACTIONS={
  miClave:()=>formMiClave(),
  salir:()=>salir(),
  ctaNueva:()=>formCuenta(null),
+ ctaInicial:()=>formInicial(),
+ ctaInicialQuitar:async()=>{const r=await opCuenta({op:'clave-inicial',clave:''});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));closeModal();toast('Clave inicial común quitada.');cargarCuentas()},
  ctaEditar:d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(u)formCuenta(u)},
- ctaClave:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'clave',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));mostrarTemporal(u.name,r.j.claveTemporal);cargarCuentas()},
+ ctaClave:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'clave',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));mostrarPartida(u.name,r.j);cargarCuentas()},
  ctaFactor:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'segundo-factor',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));toast(`Segundo factor reiniciado: ${esc(u.name)} lo activa de nuevo al entrar.`);cargarCuentas()},
  ctaTraspaso:()=>{const L=(Array.isArray(SES.cuentas)?SES.cuentas:[]);openModal(`<h1 style="font-size:20px">Traspasar cartera</h1><p class="sub sm">Prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a cargo pasan a otra persona. Las actividades y tareas cerradas siguen a nombre de quien las hizo.</p><form data-form="ctaTraspasar" style="margin-top:12px"><div class="fgrid"><label class="f">Entrega<select name="de" required>${opt(L.map(u=>[u.id,u.name+(u.activo?'':' (desactivada)')]),'','Elige')}</select></label><label class="f">Recibe<select name="a" required>${opt(L.filter(u=>u.activo).map(u=>[u.id,u.name]),'','Elige')}</select></label></div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Traspasar</button></div></form>`)},
  repGran:d=>{UI.repGran=d.v;UI.repPer='';render()},
@@ -3118,7 +3130,8 @@ const SUBMITS={
  entrarClave:async(d,f)=>{if(d.nueva!==d.repetir)return setErr(f,'Las dos claves no coinciden.');const r=await entrarApi({desafio:SES.desafio,nueva_clave:String(d.nueva||'')});if(r.status===200&&r.j&&r.j.paso)return pasoEntrada(r.j);if(r.status===401)return pedirEntrada(r.j&&r.j.error);setErr(f,(r.j&&r.j.error)||'No se pudo guardar la clave.')},
  entrarCodigo:async(d,f)=>{const r=await entrarApi({desafio:SES.desafio,codigo:String(d.codigo||'').replace(/\s/g,'')});if(r.status===200&&r.j&&r.j.ok){closeModal();STORE.mode='conectando';render();connectServer();return}if(r.status===401&&/venció/.test((r.j&&r.j.error)||''))return pedirEntrada(r.j.error);setErr(f,(r.j&&r.j.error)||'El código no es correcto.')},
  miClave:async(d,f)=>{if(d.nueva!==d.repetir)return setErr(f,'Las dos claves nuevas no coinciden.');let r;try{r=await api('POST','?accion=cambiar-clave',{actual:String(d.actual||''),nueva:String(d.nueva||'')})}catch(e){return setErr(f,'No se pudo contactar al servidor.')}if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo cambiar la clave.');closeModal();toast('Clave cambiada.')},
- ctaCrear:async(d,f)=>{const r=await opCuenta({op:'crear',usuario:String(d.usuario||'').trim(),nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo crear.');mostrarTemporal(String(d.nombre||''),r.j.claveTemporal);cargarCuentas();refreshFromServer(true)},
+ ctaInicial:async(d,f)=>{const r=await opCuenta({op:'clave-inicial',clave:String(d.clave||'')});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Clave inicial común guardada.');cargarCuentas()},
+ ctaCrear:async(d,f)=>{const r=await opCuenta({op:'crear',usuario:String(d.usuario||'').trim(),nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo crear.');mostrarPartida(String(d.nombre||''),r.j);cargarCuentas();refreshFromServer(true)},
  ctaEditar:async(d,f)=>{const r=await opCuenta({op:'editar',id:f.dataset.id,nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin,activo:!!d.activo});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Cuenta actualizada.');cargarCuentas();refreshFromServer(true)},
  ctaTraspasar:async(d,f)=>{if(!d.de||!d.a||d.de===d.a)return setErr(f,'Elige dos personas distintas.');const r=await opCuenta({op:'traspasar',de:d.de,a:d.a});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo traspasar.');const n=r.j.traspasados||{};const tot=Object.values(n).reduce((a,b)=>a+b,0);closeModal();toast(tot?`Listo: ${tot} registros traspasados.`:'No había nada que traspasar.');refreshFromServer(true)},
  quick:(d,f)=>{

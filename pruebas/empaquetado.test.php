@@ -196,11 +196,15 @@ if (is_file("$REPO/app/cuentas.php")) {
     $D5 = "$H5/crm-fs-privado/app/datos";
     [$c, $j] = $post(['usuario' => 'admin', 'clave' => 'corta1']);
     chk($c === 400 && strpos($j->error ?? '', 'Primer acceso') !== false, 'primer acceso con clave débil: avisa y no crea nada');
-    [$c, $j] = $post(['usuario' => 'admin', 'clave' => 'Clave-Inventada-2026']);
-    chk($c === 200 && ($j->paso ?? '') === 'activar', 'primer acceso: crea al administrador y pide activar el segundo factor: ' . json_encode($j));
+    [$c, $j] = $post(['usuario' => 'admin', 'clave' => '9876543210#']);
+    chk($c === 200 && ($j->paso ?? '') === 'nueva-clave', 'primer acceso: crea al administrador con la clave inicial y pide cambiarla: ' . json_encode($j));
     $pdo = new PDO('sqlite:' . "$D5/cuentas.db");
     $r = $pdo->query('SELECT usuario, rol, admin, clave_temporal FROM usuarios')->fetchAll(PDO::FETCH_ASSOC); $pdo = null;
-    chk(count($r) === 1 && $r[0]['usuario'] === 'admin' && $r[0]['rol'] === 'admin' && (int) $r[0]['admin'] === 1 && (int) $r[0]['clave_temporal'] === 0, 'queda una sola cuenta, administrador, con la clave elegida');
+    chk(count($r) === 1 && $r[0]['usuario'] === 'admin' && $r[0]['rol'] === 'admin' && (int) $r[0]['admin'] === 1 && (int) $r[0]['clave_temporal'] === 1, 'queda una sola cuenta, administrador, con la clave por cambiar');
+    [$c, $j] = $post(['desafio' => $j->desafio ?? '', 'nueva_clave' => 'Clave-Inventada-2026']);
+    chk($c === 200 && ($j->paso ?? '') === 'activar', 'elige la propia y sigue con el segundo factor');
+    $pdo = new PDO('sqlite:' . "$D5/cuentas.db");
+    chk(password_verify('9876543210#', (string) $pdo->query("SELECT v FROM ajustes_cuentas WHERE k = 'clave_inicial'")->fetchColumn()), 'esa clave queda como inicial común para las demás cuentas'); $pdo = null;
     chk(strpos((string) @file_get_contents("$D5/instalacion.log"), 'administrador «admin»') !== false, 'queda registrado en instalacion.log');
     [$c, $j] = $post(['usuario' => 'intruso', 'clave' => 'Otra-Clave-Inventada-1']);
     chk($c !== 200 || !isset($j->paso), 'con una cuenta creada, el primer acceso queda cerrado');
@@ -219,6 +223,12 @@ if (is_file("$REPO/app/cuentas.php")) {
     chk(!isset($j->paso), 'la clave anterior ya no sirve');
     [$c, $j] = $post(['usuario' => 'admin', 'clave' => $nueva]);
     chk(($j->paso ?? '') === 'nueva-clave', 'con la clave del reinicio entra y pide clave nueva');
+    // Con una segunda línea, la cuenta parte con esa clave
+    file_put_contents("$H5/crm-fs-privado/reiniciar-admin.txt", "\xEF\xBB\xBFadmin\r\n0123456789#\r\n");
+    [$c] = pedir($port, '/crm/api.php?accion=rev');
+    [, $j] = $post(['usuario' => 'admin', 'clave' => '0123456789#']);
+    chk($c === 503 && ($j->paso ?? '') === 'nueva-clave', 'reiniciar-admin.txt con usuario y clave: entra con esa clave y pide cambiarla');
+    chk(strpos((string) file_get_contents("$H5/crm-fs-privado/clave-admin.txt"), '0123456789#') === false, 'clave-admin.txt no repite esa clave');
     [$c] = pedir($port, '/crm/api.php?accion=rev');
     chk($c !== 503, 'sin el archivo, el puente vuelve a la API normal');
     proc_terminate($srv);
