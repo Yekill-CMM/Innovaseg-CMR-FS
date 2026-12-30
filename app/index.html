@@ -304,6 +304,9 @@ nav.bottom{display:none}
   .jfab{bottom:calc(74px + env(safe-area-inset-bottom,0px));right:12px;padding:10px 14px}
   .jchat{inset:0;width:auto;height:auto;border-radius:0;border:0;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 }
+/* Activar el segundo factor: en el celular no se puede escanear la propia pantalla; va un botón en vez del QR */
+.solo-cel{display:none}
+@media (pointer:coarse) and (max-width:600px){.solo-pc{display:none}.solo-cel{display:block}}
 </style>
 </head>
 <body>
@@ -1200,9 +1203,68 @@ function avisoConexion(){
  else if(STORE.mode==='servidor'&&STORE.status==='error'){t='No se pudieron guardar los últimos cambios en el servidor.';d='Puede haber vencido tu sesión. Recarga la página, entra de nuevo y revisa que tu último cambio aparezca.'}
  el.innerHTML=t?`<div class="aviso-cx" role="alert"><span>⚠ ${esc(t)}<small>${esc(d)}</small></span><button data-action="recargar">Recargar</button></div>`:'';
 }
+/* ---------- Código QR ----------
+   Se dibuja aquí mismo, sin servicios externos ni librerías: el QR del segundo factor lleva la clave secreta y no
+   puede salir del navegador. Modo byte (UTF-8), corrección M, versiones 1 a 40 (ISO/IEC 18004). */
+const QR_EC=[0,10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,26,26,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28];
+const QR_BLOQUES=[0,1,1,1,2,2,4,4,4,5,5,5,8,9,9,10,10,11,13,14,16,17,17,18,20,21,23,25,26,28,29,31,33,35,37,38,40,43,45,47,49];
+// Devuelve la matriz de módulos (true = negro), o null si el texto no cabe
+function qrMatriz(texto){
+ const bytes=[];encodeURIComponent(texto).replace(/%([0-9A-F]{2})|([^%])/g,(m,h,c)=>{bytes.push(h?parseInt(h,16):c.charCodeAt(0))});
+ const brutos=v=>{let r=(16*v+128)*v+64;if(v>1){const a=Math.floor(v/7)+2;r-=(25*a-10)*a-55;if(v>6)r-=36}return r>>3};
+ const utiles=v=>brutos(v)-QR_EC[v]*QR_BLOQUES[v];
+ let v=1;while(v<=40&&4+(v<10?8:16)+bytes.length*8>utiles(v)*8)v++;
+ if(v>40)return null;
+ // Datos: modo byte, largo, contenido, término y relleno
+ const bits=[],pon=(x,n)=>{for(let i=n-1;i>=0;i--)bits.push(x>>>i&1)};
+ pon(4,4);pon(bytes.length,v<10?8:16);bytes.forEach(b=>pon(b,8));
+ pon(0,Math.min(4,utiles(v)*8-bits.length));while(bits.length%8)bits.push(0);
+ for(let r=0xEC;bits.length<utiles(v)*8;r^=0xEC^0x11)pon(r,8);
+ const datos=[];for(let i=0;i<bits.length;i+=8)datos.push(parseInt(bits.slice(i,i+8).join(''),2));
+ // Corrección de errores (Reed-Solomon) por bloque, e intercalado
+ const mul=(x,y)=>{let z=0;for(let i=7;i>=0;i--){z=z<<1^(z>>>7)*0x11D;z^=(y>>>i&1)*x}return z};
+ const g=QR_EC[v],nb=QR_BLOQUES[v],div=Array(g).fill(0);div[g-1]=1;
+ for(let i=0,raiz=1;i<g;i++){for(let j=0;j<g;j++){div[j]=mul(div[j],raiz);if(j+1<g)div[j]^=div[j+1]}raiz=mul(raiz,2)}
+ const cortos=nb-brutos(v)%nb,largo=Math.floor(brutos(v)/nb)-g,bloques=[];
+ for(let i=0,k=0;i<nb;i++){const d=datos.slice(k,k+=largo+(i<cortos?0:1)),ec=Array(g).fill(0);
+  d.forEach(b=>{const q=b^ec.shift();ec.push(0);div.forEach((c,j)=>ec[j]^=mul(c,q))});bloques.push({d,ec})}
+ const todo=[];
+ for(let i=0;i<=largo;i++)bloques.forEach(b=>{if(i<b.d.length)todo.push(b.d[i])});
+ for(let i=0;i<g;i++)bloques.forEach(b=>todo.push(b.ec[i]));
+ // Patrones fijos. m[y][x] = módulo; fijo[y][x] = no lleva datos
+ const n=v*4+17,m=Array.from({length:n},()=>Array(n).fill(false)),fijo=Array.from({length:n},()=>Array(n).fill(false));
+ const fija=(x,y,o)=>{m[y][x]=!!o;fijo[y][x]=true};
+ for(let i=0;i<n;i++){fija(6,i,i%2===0);fija(i,6,i%2===0)}
+ [[3,3],[n-4,3],[3,n-4]].forEach(([cx,cy])=>{for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){const r=Math.max(Math.abs(dx),Math.abs(dy)),x=cx+dx,y=cy+dy;if(x>=0&&x<n&&y>=0&&y<n)fija(x,y,r!==2&&r!==4)}});
+ if(v>1){const a=Math.floor(v/7)+2,paso=Math.floor((v*8+a*3+5)/(a*4-4))*2,pos=[6];for(let p=n-7;pos.length<a;p-=paso)pos.splice(1,0,p);
+  pos.forEach((x,i)=>pos.forEach((y,j)=>{if(i===0&&j===0||i===0&&j===a-1||i===a-1&&j===0)return;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)fija(x+dx,y+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1)}))}
+ if(v>6){let r=v;for(let i=0;i<12;i++)r=r<<1^(r>>>11)*0x1F25;const b=v<<12|r;for(let i=0;i<18;i++){const o=b>>>i&1,p=n-11+i%3,q=Math.floor(i/3);fija(p,q,o);fija(q,p,o)}}
+ const formato=k=>{let r=k;for(let i=0;i<10;i++)r=r<<1^(r>>>9)*0x537;const b=(k<<10|r)^0x5412,o=i=>b>>>i&1;
+  for(let i=0;i<=5;i++)fija(8,i,o(i));fija(8,7,o(6));fija(8,8,o(7));fija(7,8,o(8));for(let i=9;i<15;i++)fija(14-i,8,o(i));
+  for(let i=0;i<8;i++)fija(n-1-i,8,o(i));for(let i=8;i<15;i++)fija(8,n-15+i,o(i));fija(8,n-8,1)};
+ formato(0);
+ // Datos en zigzag, de derecha a izquierda
+ for(let der=n-1,i=0;der>=1;der-=2){if(der===6)der=5;for(let t=0;t<n;t++)for(let j=0;j<2;j++){const x=der-j,y=(der+1&2)===0?n-1-t:t;if(!fijo[y][x]&&i<todo.length*8){m[y][x]=!!(todo[i>>>3]>>>7-(i&7)&1);i++}}}
+ // Máscara: la de menor penalización
+ const M=[(x,y)=>(x+y)%2,(x,y)=>y%2,x=>x%3,(x,y)=>(x+y)%3,(x,y)=>(Math.floor(x/3)+Math.floor(y/2))%2,(x,y)=>x*y%2+x*y%3,(x,y)=>(x*y%2+x*y%3)%2,(x,y)=>((x+y)%2+x*y%3)%2];
+ const aplica=k=>{for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(!fijo[y][x]&&M[k](x,y)===0)m[y][x]=!m[y][x]};
+ const pena=()=>{let p=0,negros=0;
+  [m,m[0].map((_,x)=>m.map(f=>f[x]))].forEach(L=>L.forEach(f=>{const t=f.map(b=>b?1:0).join('');(t.match(/0{5,}|1{5,}/g)||[]).forEach(r=>p+=r.length-2);for(let i=0;i+11<=n;i++){const w=t.substr(i,11);if(w==='10111010000'||w==='00001011101')p+=40}}));
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){if(m[y][x])negros++;if(x&&y&&m[y][x]===m[y-1][x]&&m[y][x]===m[y][x-1]&&m[y][x]===m[y-1][x-1])p+=3}
+  return p+Math.floor(Math.abs(negros*20-n*n*10)/(n*n))*10};
+ let mejor=0,min=Infinity;for(let k=0;k<8;k++){aplica(k);formato(k);const p=pena();if(p<min){min=p;mejor=k}aplica(k)}
+ aplica(mejor);formato(mejor);
+ return m;
+}
+// SVG con el margen blanco de 4 módulos que piden los lectores; siempre negro sobre blanco, también en modo oscuro
+function qrSvg(texto,titulo){
+ const m=qrMatriz(texto);if(!m)return '';const n=m.length+8;let d='';
+ m.forEach((f,y)=>f.forEach((o,x)=>{if(o)d+=`M${x+4} ${y+4}h1v1h-1z`}));
+ return `<svg viewBox="0 0 ${n} ${n}" role="img" aria-label="${esc(titulo||'Código QR')}" shape-rendering="crispEdges" style="display:block;width:100%;height:auto"><path fill="#fff" d="M0 0h${n}v${n}H0z"/><path fill="#000" d="${d}"/></svg>`;
+}
 /* ---------- Cuentas por persona ----------
    Entrar: usuario y clave → (clave propia si la actual es temporal) → código de 6 dígitos de la aplicación de
-   autenticación (la primera vez se activa con la clave secreta que entrega el servidor). */
+   autenticación (la primera vez se activa con el QR o la clave secreta que entrega el servidor). */
 const SES={yo:null,desafio:'',cuentas:null,inicial:false};
 const primerNombre=n=>String(n||'').split(' ')[0];
 function pedirEntrada(msg){
@@ -1218,10 +1280,13 @@ function pasoEntrada(r){
  if(r.paso==='nueva-clave')return openModal(`<h1 style="font-size:20px">Elige tu clave</h1><p class="sub sm">${hola}Entraste con una clave temporal. Elige una propia: al menos 10 caracteres, con letras y números.</p>
  <form data-form="entrarClave" style="margin-top:12px"><div class="fgrid"><label class="f full">Clave nueva<input type="password" name="nueva" required minlength="10" autocomplete="new-password"></label><label class="f full">Repítela<input type="password" name="repetir" required minlength="10" autocomplete="new-password"></label></div>
  <p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="askKey">Volver</button><button class="btn pri" type="submit">Guardar clave</button></div></form>`);
- if(r.paso==='activar'){const g=String(r.secreto||'').replace(/(.{4})/g,'$1 ').trim();
-  return openModal(`<h1 style="font-size:20px">Activa el segundo factor</h1><p class="sub sm">${hola}Para entrar se pide además un código de tu celular. En tu aplicación de autenticación (Google Authenticator, Microsoft Authenticator u otra) agrega una cuenta con esta clave y escribe el código de 6 dígitos que te muestra.</p>
+ if(r.paso==='activar'){const g=String(r.secreto||'').replace(/(.{4})/g,'$1 ').trim();const qr=r.uri?qrSvg(r.uri,'Código QR para activar el segundo factor'):'';
+  return openModal(`<h1 style="font-size:20px">Activa el segundo factor</h1><p class="sub sm">${hola}Para entrar se pide además un código de tu celular, de Google Authenticator, Microsoft Authenticator u otra aplicación similar.</p>
+ ${qr?`<div class="solo-pc" data-qr><p class="sm" style="margin:10px 0 0">En la aplicación agrega una cuenta (en la de Microsoft, «Otra cuenta»), escanea este código QR y escribe abajo los 6 dígitos que te muestra.</p><div style="width:min(232px,100%);margin:12px auto;border-radius:8px;overflow:hidden">${qr}</div></div>`:''}
+ <p class="solo-cel" style="margin:12px 0"><a class="btn pri" href="${esc(r.uri||'')}">Agregar en mi aplicación</a></p>
+ <p class="sm muted" style="margin:0">${qr?'¿No te funciona? Escribe':'Escribe'} esta clave a mano en la aplicación:</p>
  <p style="font:600 16px/1.5 ui-monospace,Menlo,monospace;letter-spacing:.04em;background:var(--surface-2,#F2F4F7);border-radius:8px;padding:10px 12px;margin:10px 0;word-break:break-all" data-secreto>${esc(g)}</p>
- <p class="sm muted">Desde el celular también puedes <a href="${esc(r.uri||'')}">abrirla directo en la aplicación</a>. Guarda esta clave: sin ella, el administrador tendría que reiniciar tu segundo factor.</p>${formCodigo()}`)}
+ <p class="sm muted">No compartas ${qr?'el QR ni ':''}la clave. Si cambias de celular sin traspasar la cuenta, el administrador puede reiniciar tu segundo factor.</p>${formCodigo()}`)}
  openModal(`<h1 style="font-size:20px">Código de verificación</h1><p class="sub sm">${hola}Escribe el código de 6 dígitos que muestra tu aplicación de autenticación.</p>${formCodigo()}`);
 }
 async function entrarApi(body){try{return await api('POST','?accion=entrar',body)}catch(e){return{status:0,j:{error:'No se pudo contactar al servidor.'}}}}
