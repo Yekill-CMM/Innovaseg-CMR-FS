@@ -186,7 +186,7 @@ if (is_file("$REPO/app/cuentas.php")) {
     if (is_dir("$H5/public_html/crm-fs-privado")) rename("$H5/public_html/crm-fs-privado", "$H5/crm-fs-privado");
     [$srv, $port] = servidor("$H5/public_html");   // instalación del punto 2b: public_html/crm, privada en el inicio
     $post = function ($cuerpo, $seguir = true) use ($port) {
-        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "X-CRM: 1\r\nContent-Type: application/json", 'content' => json_encode($cuerpo), 'ignore_errors' => true, 'timeout' => 20, 'follow_location' => 0]]);
+        $ctx = stream_context_create(['http' => ['method' => 'POST', 'header' => "X-CRM: 1\r\nX-CRM-Gzip: 1\r\nContent-Type: application/octet-stream", 'content' => gzencode(json_encode($cuerpo)), 'ignore_errors' => true, 'timeout' => 20, 'follow_location' => 0]]);
         $r = @file_get_contents("http://127.0.0.1:$port/crm/api.php?accion=entrar", false, $ctx);
         preg_match('#HTTP/\S+ (\d+)#', $http_response_header[0] ?? '', $m); $c = (int) ($m[1] ?? 0);
         if ($c === 307 && $seguir) return ($GLOBALS['__post'])($cuerpo, false);   // como fetch: repite la petición
