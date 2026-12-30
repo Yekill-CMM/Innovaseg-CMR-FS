@@ -139,7 +139,7 @@ $ok($c === 403, 'solo el gerente reemplaza todos los datos (restaurar un respald
 [$c] = $req('POST', '?accion=ajustes', ['ajustes' => ['uf' => 1]], $S['sN']);
 $ok($c === 403, 'solo el gerente guarda la configuración');
 [$c, $d] = $req('GET', '?accion=leer', null, $S['ad']);
-$ok($c === 200 && $d->data === null && $d->usuarios === [] && $d->yo->puede === ['cuentas'] && !isset($d->ajustes) && !isset($d->almacen), 'al administrador, leer le responde solo quién es: ningún dato comercial');
+$ok($c === 200 && $d->data === null && $d->usuarios === [] && $d->yo->puede === ['cuentas', 'respaldos'] && !isset($d->ajustes) && !isset($d->almacen), 'al administrador, leer le responde solo quién es: ningún dato comercial');
 $malos = []; $cab = ['companies' => [], 'opps' => []];
 foreach ([['GET', '?accion=historial&tabla=opps&id=O_eN2', null], ['GET', '?accion=eliminados', null], ['GET', '?accion=agente', null], ['GET', '?accion=otra', null], ['POST', '', ['baseRev' => 1, 'data' => $cab]], ['POST', '', ['baseRev' => 1, 'data' => $cab, 'reemplazo' => true]],
     ['POST', '', ['baseRev' => 1, 'cambios' => ['registros' => [], 'doc' => []]]], ['POST', '?accion=ajustes', ['ajustes' => ['uf' => 1]]], ['POST', '?accion=restaurar', ['tabla' => 'opps', 'id' => 'O_eN2']], ['POST', '?accion=agente-escribir', ['ops' => [[]]]], ['POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'eN3']]] as [$m, $q, $b]) {
@@ -226,5 +226,71 @@ $cta(['op' => 'editar', 'id' => 'eS4', 'rol' => 'gerente']); $cta(['op' => 'clav
 $t = $av(); $ok(count($t) === 4 && strpos($t[3], 'pasó a ser de gerente') && strpos($t[2], 'reinició la clave') && strpos($t[1], 'segundo factor') && strpos($t[0], 'desactivada'), 'también avisa si alguien pasa a gerente, o si se reinicia o desactiva una cuenta de gerente (y marcar «todo» antes no tapó lo nuevo)');
 $cta(['op' => 'editar', 'id' => 'g1', 'rol' => 'ejecutivo', 'equipo' => 'Norte']); $cta(['op' => 'editar', 'id' => 'g1', 'rol' => 'gerente']);
 $ok(count($av()) === 6, 'quitarle el rol a la gerente y devolvérselo no le borra los avisos pendientes');
+
+echo "12. Registro de accesos y cambios\n";
+$reg = function ($q = '', $quien = 'ad') use ($req, &$S) { return $req('GET', "?accion=usuarios&ver=registro$q", null, $S[$quien]); };
+$malos = array_filter(['g1', 'sN', 'eN1'], function ($q) use ($reg) { return $reg('', $q)[0] !== 403; });
+$ok(!$malos && $req('GET', '?accion=usuarios&ver=registro')[0] === 401, 'solo lo ve quien administra las cuentas');
+[$c, $r] = $reg(); $ev = array_column($r->registro, 'evento'); $n = array_column($r->registro, 'n'); $o = $n; rsort($o);
+$ok($c === 200 && $n === $o && count($n) === 50 && $r->mas && !in_array('aviso-gerencia', $ev, true), 'trae lo más nuevo primero, de a 50');
+[, $r2] = $reg('&antes=' . end($n));
+$ok(count($r2->registro) > 0 && $r2->registro[0]->n < end($n), 'y sigue hacia atrás desde el último');
+$ver12 = function ($q) use ($reg) { $l = []; $a = 0; do { [, $r] = $reg($q . "&antes=$a"); $l = array_merge($l, $r->registro); $a = $r->registro ? end($r->registro)->n : 0; } while ($r->mas); return $l; };
+$acc = array_unique(array_column($ver12('&tipo=accesos'), 'evento')); $cam = array_unique(array_column($ver12('&tipo=cambios'), 'evento'));
+$ok(in_array('ingreso', $acc, true) && in_array('ingreso fallido', $acc, true) && !array_diff($acc, CTA_EV_ACCESO) && in_array('cuenta creada', $cam, true) && !array_intersect($cam, CTA_EV_ACCESO), 'separa accesos de cambios');
+$l = $ver12('&persona=eS4');
+$ok($l && !array_filter($l, function ($x) { return $x->persona !== 'Isidora Vega' && $x->actor !== 'Isidora Vega'; }), 'y filtra por persona');
+$todo12 = $ver12(''); $tr = array_values(array_filter($todo12, function ($x) { return $x->evento === 'cartera traspasada'; }));
+$ok($tr && strpos($tr[0]->detalle, 'opps') === false && strpos($tr[0]->detalle, '{') === false && strpos(json_encode($todo12), 'marca-') === false, 'de un traspaso dice que ocurrió, sin cuánto se traspasó: ' . ($tr[0]->detalle ?? 'no hay'));
+
+echo "13. Al desactivar a alguien con cartera\n";
+$full = $ver('g1')->data; $de = $full->opps[0]->ownerId;
+$con = null; foreach (['eN3', 'eS3', 'eS2', 'eN1'] as $i) foreach ($full->opps as $x) if ($x->ownerId === $i) $con = $con ?: $i;
+[$c, $r] = $cta(['op' => 'editar', 'id' => $con, 'activo' => false]);
+$ok($c === 200 && $r->cartera === true && array_keys(get_object_vars($r)) === ['ok', 'cartera'], 'el administrador se entera de que tiene cartera, sin decirle qué ni cuánto');
+[, $r] = $req('GET', '?accion=rev', null, $S['g1']); $u = $por($r->usuarios, $con);
+$ok($u && $u->activo === false, 'la gerente recibe el equipo al día en la siguiente revisión, sin recargar');
+[$c] = $req('POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => $con, 'a' => 'g1'], $S['g1']);
+$ok($c === 200 && !array_filter($ver('g1')->data->opps, function ($x) use ($con) { return $x->ownerId === $con; }), 'y traspasa la cartera de la cuenta desactivada');
+$cta(['op' => 'editar', 'id' => $con, 'activo' => true]);
+[, $r] = $cta(['op' => 'editar', 'id' => $con, 'activo' => false]); $a = $r->cartera;
+[, $r] = $cta(['op' => 'editar', 'id' => $con, 'nombre' => 'Otro Nombre']);
+$ok($a === false && $r->cartera === false, 'sin cartera, o si el cambio es otro, no hay aviso');
+
+echo "14. Respaldos: el administrador los genera y restaura sin verlos\n";
+$resp = function ($b = null, $q = 'ad') use ($req, &$S) { return $req($b ? 'POST' : 'GET', '?accion=respaldos', $b, $S[$q]); };
+$malos = array_filter(['g1', 'sN', 'eN1'], function ($q) use ($resp) { return $resp(null, $q)[0] !== 403 || $resp(['op' => 'crear'], $q)[0] !== 403 || $resp(['op' => 'restaurar', 'id' => 'crm-1'], $q)[0] !== 403; });
+[$c] = $req('GET', '?accion=respaldos'); [$c2] = $req('GET', '?accion=respaldos', null, '', ["X-CRM-Clave: $CLAVE_AG"]);
+$ok(!$malos && $c === 401 && in_array($c2, [401, 403], true), 'nadie más, tampoco el gerente, el agente o alguien sin sesión');
+$antes = $ver('g1');
+[$c, $r] = $resp(['op' => 'crear']); $man = array_values(array_filter($r->respaldos, function ($x) { return $x->tipo === 'manual'; }));
+$ok($c === 200 && count($man) === 1 && array_keys(get_object_vars($man[0])) === ['id', 'tipo', 'en', 'kb'] && strpos(json_encode($r), 'marca-') === false, 'genera uno al momento; la lista trae solo fecha, tipo y tamaño');
+$nom = $man[0]->id;
+$cods = []; foreach (["?accion=respaldos&id=$nom", "?accion=respaldos&descargar=$nom"] as $q) { [, $x] = $req('GET', $q, null, $S['ad']); $cods[] = array_keys(get_object_vars($x)) === ['respaldos']; }
+$ok(!in_array(false, $cods, true) && @file_get_contents("http://127.0.0.1:$port/datos/historial/$nom.db") === false, 'no hay forma de abrirlo ni descargarlo');
+$d = $antes->data; $x0 = $d->opps[0]->id; $x1 = $d->opps[1]->id; $nombre0 = $d->opps[0]->name;
+$d = json_decode(json_encode($d)); $d->opps[0]->name = 'Cambiada después'; $d->opps = array_values(array_filter($d->opps, function ($o) use ($x1) { return $o->id !== $x1; }));
+$nueva = json_decode(json_encode($d->opps[0])); $nueva->id = 'O_nueva'; $nueva->code = ''; $nueva->name = 'Creada después'; $d->opps[] = $nueva;
+[$c] = $req('POST', '', ['baseRev' => $antes->rev, 'data' => $d], $S['g1']);
+$pdo = $db(); $doc = function ($k) use ($db) { return json_decode((string) $db()->query("SELECT valor FROM doc WHERE clave = '$k'")->fetchColumn()); };
+$pdo->exec("UPDATE doc SET valor = '{\"opp\":99,\"lead\":20,\"offer\":5}' WHERE clave = 'seq'");
+$cfg = $doc('config'); $cfg->uf = 41234; $pdo->prepare("UPDATE doc SET valor = ? WHERE clave = 'config'")->execute([json_encode($cfg)]);
+$medio = $ver('g1');
+$ok($c === 200 && $por($medio->data->opps, $x0)->name === 'Cambiada después' && $por($medio->data->opps, 'O_nueva'), '(preparación: la cartera cambió después del respaldo)');
+foreach (['../cuentas', '../../crm', 'crm-../../x', 'manual-99999999-000000', ''] as $m) { [$c, $r] = $resp(['op' => 'restaurar', 'id' => $m]); if ($c !== 400) $malos[] = $m; }
+file_put_contents("$T/app/datos/historial/manual-20200101-000000.db", 'esto no es una base'); [$c] = $resp(['op' => 'restaurar', 'id' => 'manual-20200101-000000']); @unlink("$T/app/datos/historial/manual-20200101-000000.db");
+$ok(!$malos && $c === 400 && $ver('g1')->rev === $medio->rev, 'un nombre inventado o un respaldo dañado se rechaza y no cambia nada');
+$req('POST', '?accion=avisos-vistos', ['hasta' => 999999], $S['g1']);
+[$c, $r] = $resp(['op' => 'restaurar', 'id' => $nom]); $dsp = $ver('g1');
+$ok($c === 200 && strpos(json_encode($r), 'marca-') === false && $por($dsp->data->opps, $x0)->name === $nombre0 && $por($dsp->data->opps, $x1) && !$por($dsp->data->opps, 'O_nueva'), 'restaurar vuelve la cartera a ese momento: lo cambiado, lo borrado y lo nuevo');
+$ok($dsp->rev > $medio->rev && $doc('seq')->opp === 99 && $doc('config')->uf === 41234, 'sin retroceder la versión, los correlativos ni la configuración');
+$q = $db()->query("SELECT COUNT(*) FROM cambios WHERE origen = 'respaldo' AND usuario = 'ad' AND registro IN ('O_nueva', '$x0', '$x1')")->fetchColumn();
+$ok((int) $q === 3, '«cambios» guarda cada diferencia y quién restauró');
+$ok(count($av()) === 1 && strpos($av()[0], 'Se restauró el respaldo del') === 0 && $reg('&tipo=cambios')[1]->registro[0]->evento === 'respaldo restaurado', 'la gerente recibe un aviso y queda en el registro');
+$prev = array_values(array_filter($r->respaldos, function ($x) { return $x->tipo === 'previo'; }));
+[$c] = $resp(['op' => 'restaurar', 'id' => $prev[0]->id ?? '']); $v = $ver('g1')->data->opps;
+$ok(count($prev) === 1 && $c === 200 && $por($v, 'O_nueva') && $por($v, $x0)->name === 'Cambiada después' && !$por($v, $x1), 'y se puede deshacer con el que se guardó justo antes');
+for ($i = 0; $i < 22; $i++) $resp(['op' => 'crear']);
+$ok(count(array_filter($resp()[1]->respaldos, function ($x) { return $x->tipo === 'manual'; })) === 20, 'se conservan los últimos 20 pedidos a mano');
 
 exit($fallas ? 1 : 0);

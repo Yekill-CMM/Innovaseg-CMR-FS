@@ -1127,6 +1127,7 @@ function flushServer(modo){
 async function refreshFromServer(forzar){
  try{const r=await api('GET','?accion=rev');if(r.status===401&&STORE.mode==='servidor'){STORE.mode='clave';STORE.ready=false;render();pedirEntrada('Tu sesión terminó. Vuelve a entrar.');return}
   if(r.status!==200||!r.j)return;if(r.j.almacen)STORE.almacen=r.j.almacen;
+  if(!soloCuentas()&&Array.isArray(r.j.usuarios)&&r.j.usuarios.length&&JSON.stringify(r.j.usuarios)!==JSON.stringify(S.users)){S.users=r.j.usuarios;render()}
   if(r.j.avisosCuentas&&JSON.stringify(r.j.avisosCuentas)!==JSON.stringify(SES.avisos)){SES.avisos=r.j.avisosCuentas;render()}
   if(r.j.ajustes&&syncAjustes(r.j.ajustes))render();
   if(forzar===true||(Number(r.j.rev)||0)>(STORE.rev||0)){await STORE.queue;if(STORE.timer)return;const f=await api('GET','?accion=leer');if(f.status!==200||!f.j||!f.j.data)return;STORE.rev=Number(f.j.rev)||0;if(STORE.base)tomarServidor(f.j.data,STORE.base);else adoptRemote({data:f.j.data});if(f.j.yo)aplicarSesion(f.j.yo,f.j.usuarios);render();if(forzar!==true)toast('Datos actualizados con los cambios hechos por otra persona o en otro dispositivo.')}}catch(e){}
@@ -1271,10 +1272,10 @@ function qrSvg(texto,titulo){
 /* ---------- Cuentas por persona ----------
    Entrar: usuario y clave → (clave propia si la actual es temporal) → código de 6 dígitos de la aplicación de
    autenticación (la primera vez se activa con el QR o la clave secreta que entrega el servidor). */
-const SES={yo:null,desafio:'',cuentas:null,inicial:false,avisos:[]};
+const SES={yo:null,desafio:'',cuentas:null,inicial:false,avisos:[],registro:null,respaldos:null};
 // Avisos al gerente cuando alguien crea, cambia o reinicia una cuenta de gerente: quedan arriba hasta marcarlos como leídos
 function avisosCuentas(){const L=enSesion()?SES.avisos||[]:[];if(!L.length)return '';
- return `<div class="warnbox warn" role="status" data-avisos-cuentas style="margin:0 0 14px"><strong>Cambios en cuentas de gerente</strong><ul style="margin:6px 0 8px;padding-left:18px">${L.map(a=>`<li>${esc(a.texto)} ${a.por?'Lo hizo '+esc(a.por):'Se hizo desde el servidor'}, ${esc(new Date(a.en).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}))}.</li>`).join('')}</ul>Una cuenta de gerente ve toda la cartera. Si no reconoces alguno, revísalo con quien administra las cuentas. <button class="btn sm" data-action="avisosVistos">Entendido</button></div>`}
+ return `<div class="warnbox warn" role="status" data-avisos-cuentas style="margin:0 0 14px"><strong>Avisos de administración</strong><ul style="margin:6px 0 8px;padding-left:18px">${L.map(a=>`<li>${esc(a.texto)} ${a.por?'Lo hizo '+esc(a.por):'Se hizo desde el servidor'}, ${esc(new Date(a.en).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',hour12:false}))}.</li>`).join('')}</ul>Si no reconoces alguno, revísalo con quien administra las cuentas: una cuenta de gerente ve toda la cartera. <button class="btn sm" data-action="avisosVistos">Entendido</button></div>`}
 const primerNombre=n=>String(n||'').split(' ')[0];
 function pedirEntrada(msg){
  SES.desafio='';
@@ -1310,12 +1311,18 @@ function aplicarSesion(yo,usuarios){
  if(Array.isArray(usuarios)&&usuarios.length)S.users=usuarios;
  S.currentUser=yo.id;
 }
+// Cartera a nombre de alguien que ya no puede llevarla (cuenta desactivada o de administrador): el gerente decide a quién pasa.
+// Se calcula con lo que hay a la vista, así que desaparece solo al traspasarla.
+function carteraSuelta(){if(!enSesion()||!puede('traspaso'))return [];
+ return S.users.filter(u=>u.activo===false||u.role==='admin').map(u=>{const c=(t,uno,varios)=>{const n=(S[t]||[]).filter(x=>t==='tasks'?x.assigneeId===u.id&&isOpenTask(x):x.ownerId===u.id).length;return n?`${n} ${n===1?uno:varios}`:''};
+  return{u,que:[c('opps','oportunidad','oportunidades'),c('leads','prospecto','prospectos'),c('offers','oferta','ofertas'),c('companies','empresa','empresas'),c('plans','plan','planes'),c('tasks','tarea abierta','tareas abiertas')].filter(Boolean)}}).filter(x=>x.que.length)}
+function avisoCartera(){const L=carteraSuelta();return L.length?`<div class="warnbox warn" role="status" data-cartera-suelta style="margin:0 0 14px"><strong>Cartera sin responsable</strong>${L.map(({u,que})=>`<div style="margin-top:6px">${esc(u.name)} ${u.role==='admin'?'es administrador y ya no lleva cartera':'tiene la cuenta desactivada'}. A su nombre: ${esc(que.join(', '))}. <button class="btn sm" data-action="ctaTraspaso" data-de="${esc(u.id)}">Traspasar</button></div>`).join('')}</div>`:''}
 // Administrador: el servidor no le manda datos comerciales. Se borra la copia que haya en este navegador (por ejemplo, de cuando sí los veía)
 function entrarSoloCuentas(yo){
  if(STORE.timer){clearTimeout(STORE.timer);STORE.timer=null}
  try{LOCALES().forEach(k=>localStorage.removeItem(k));localStorage.removeItem(AJ_KEY);localStorage.setItem(KEY+'-usuario',yo.id)}catch(e){}
  STORE.mode='servidor';STORE.ready=true;STORE.rev=0;STORE.almacen=null;STORE.base=null;STORE.remoteHas=false;STORE.fromLocal=false;
- SES.yo=yo;SES.cuentas=null;S=Object.assign(cleanSeed(),{plans:[],users:[yo],currentUser:yo.id});AJUSTES=null;
+ SES.yo=yo;SES.cuentas=SES.registro=SES.respaldos=null;S=Object.assign(cleanSeed(),{plans:[],users:[yo],currentUser:yo.id});AJUSTES=null;
  closeDrawer();render();
 }
 async function salir(){
@@ -1346,7 +1353,7 @@ function seccionCuentas(){
  const T=SES.cuentas,F=UI.ctaFiltro||'';const estado=u=>!u.activo?'<span class="b">Desactivada</span>':u.bloqueada?'<span class="b b-bad">Bloqueada</span>':u.claveTemporal?'<span class="b b-warn">Clave temporal</span>':!u.segundoFactor?'<span class="b b-warn">Sin segundo factor</span>':'<span class="b b-ok">Activa</span>';
  const G=[['activas','Activas',u=>u.activo],['nunca','Nunca han entrado',u=>u.activo&&!u.ultimoIngreso],['bloqueadas','Bloqueadas',u=>u.activo&&u.bloqueada],['desactivadas','Desactivadas',u=>!u.activo]];
  const g=G.find(x=>x[0]===F),L=g?T.filter(g[2]):T;
- return `<div class="kpis" data-cta-resumen>${G.map(([k,l,f])=>{const n=T.filter(f).length;return `<button class="kpi" data-action="ctaFiltro" data-v="${k}" aria-pressed="${k===F}" style="font:inherit;text-align:left;cursor:pointer;color:inherit;border-width:0 1px 0 0;background:${k===F?'var(--surface-2)':'none'}"><div class="l">${l}</div><div class="v${n&&k==='bloqueadas'?' bad':n&&k==='nunca'?' warn':''}">${n}</div><div class="h">${k===F?'Ver todas':'Ver solo estas'}</div></button>`}).join('')}</div>
+ return `${avisoUnAdmin()}<div class="kpis" data-cta-resumen>${G.map(([k,l,f])=>{const n=T.filter(f).length;return `<button class="kpi" data-action="ctaFiltro" data-v="${k}" aria-pressed="${k===F}" style="font:inherit;text-align:left;cursor:pointer;color:inherit;border-width:0 1px 0 0;background:${k===F?'var(--surface-2)':'none'}"><div class="l">${l}</div><div class="v${n&&k==='bloqueadas'?' bad':n&&k==='nunca'?' warn':''}">${n}</div><div class="h">${k===F?'Ver todas':'Ver solo estas'}</div></button>`}).join('')}</div>
  <div class="section"><h2>Usuarios y equipos</h2><p class="muted sm" style="margin:0 0 8px">Cada persona entra con su usuario, su clave y un código de su aplicación de autenticación. Ve lo suyo; el subgerente, además, lo de su equipo; el gerente, todo. El administrador solo lleva las cuentas: no ve información comercial.</p>
  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Equipo</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>
  ${L.map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.usuario)}</td><td>${esc(u.roleLabel)}</td><td>${esc(u.equipo||'—')}</td><td>${estado(u)}</td><td>${u.ultimoIngreso?esc(new Date(u.ultimoIngreso).toLocaleString('es-CL',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})):'Nunca'}</td>
@@ -1354,14 +1361,38 @@ function seccionCuentas(){
  </tbody></table></div><div class="d-actions" style="margin-top:8px"><button class="btn pri" data-action="ctaNueva">Nueva cuenta</button><button class="btn" data-action="ctaInicial">Clave inicial común</button></div>
  <p class="muted sm" style="margin:8px 0 0">${SES.inicial?'Clave inicial común activa: las cuentas nuevas y las reiniciadas parten con ella, y cada persona la cambia en su primer ingreso.':'Sin clave inicial común: cada cuenta nueva recibe su propia clave temporal.'}</p></div>`;
 }
+// Con un solo administrador, si pierde el celular o la clave nadie más puede arreglar las cuentas
+function avisoUnAdmin(){const n=SES.cuentas.filter(u=>u.activo&&u.admin).length;return n>1?'':`<div class="warnbox warn" data-un-admin style="margin:0 0 14px"><strong>Hay un solo administrador activo.</strong> Si pierde el celular o la clave, nadie más puede reiniciarle el acceso. Conviene tener dos. <button class="btn sm" data-action="ctaNueva" data-rol="admin">Crear el segundo</button></div>`}
+/* Registro de accesos y cambios de cuentas (función «cuentas») */
+const EV_TXT={ingreso:'Entró',salida:'Cerró sesión','ingreso fallido':'Intento fallido','cuenta bloqueada':'Cuenta bloqueada','cuenta creada':'Cuenta creada','cuenta editada':'Cuenta editada','clave cambiada':'Cambió su clave','clave temporal entregada':'Clave reiniciada','vuelve a la clave inicial común':'Clave reiniciada','segundo factor activado':'Activó el segundo factor','segundo factor reiniciado':'Segundo factor reiniciado','clave inicial común fijada':'Clave inicial común fijada','clave inicial común quitada':'Clave inicial común quitada','cartera traspasada':'Cartera traspasada','respaldo generado':'Respaldo generado','respaldo restaurado':'Respaldo restaurado'};
+const evDetalle=r=>r.evento==='vuelve a la clave inicial común'?'parte con la inicial común':r.evento==='ingreso fallido'||r.evento==='cuenta bloqueada'?(r.detalle==='clave'?'clave incorrecta':r.detalle==='código'?'código incorrecto':r.detalle):r.detalle.replace(/admin: 0 → 1/,'ahora administra cuentas').replace(/admin: 1 → 0/,'ya no administra cuentas').replace(/equipo:  →/,'equipo: ninguno →').replace(/→ (?=;|$)/,'→ ninguno');
+async function cargarRegistro(mas){const F=SES.regF||{},ya=mas&&SES.registro&&SES.registro.filas||[];if(!mas)SES.registro='cargando';
+ const q=new URLSearchParams({accion:'usuarios',ver:'registro',tipo:F.tipo||'',persona:F.persona||'',antes:ya.length?ya[ya.length-1].n:0});let r;try{r=await api('GET','?'+q)}catch(e){r={status:0,j:null}}
+ if(F!==(SES.regF||F))return;   // mientras tanto se cambió el filtro
+ SES.registro=r.status===200&&r.j?{filas:ya.concat(r.j.registro),mas:r.j.mas}:{error:(r.j&&r.j.error)||'No se pudo leer el registro.'};render()}
+function seccionRegistro(){
+ if(SES.registro===null)setTimeout(()=>{if(SES.registro===null)cargarRegistro()},0);
+ if(SES.cuentas===null)setTimeout(()=>{if(SES.cuentas===null)cargarCuentas()},0);
+ const R=SES.registro,F=SES.regF||{},P=Array.isArray(SES.cuentas)?SES.cuentas:S.users;
+ const cuerpo=R===null||R==='cargando'?'<p class="muted sm">Cargando…</p>':R.error?`<p class="err">${esc(R.error)}</p>`:`<div class="tbl-wrap"><table class="tbl" data-registro><thead><tr><th>Fecha</th><th>Cuenta</th><th>Qué pasó</th><th>Lo hizo</th><th>Conexión (IP)</th></tr></thead><tbody>${R.filas.map(r=>`<tr><td style="white-space:nowrap">${esc(new Date(r.en).toLocaleString('es-CL',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}))}</td><td>${esc(r.persona||'—')}</td><td>${['ingreso fallido','cuenta bloqueada'].includes(r.evento)?`<span class="b b-warn">${esc(EV_TXT[r.evento])}</span>`:esc(EV_TXT[r.evento]||r.evento)}${r.detalle?` <span class="muted sm">${esc(evDetalle(r))}</span>`:''}</td><td>${esc(r.actor||(['ingreso fallido','cuenta bloqueada'].includes(r.evento)?'—':'Desde el servidor'))}</td><td class="muted">${esc(r.ip||'—')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nada con ese filtro.</td></tr>'}</tbody></table></div>${R.mas?'<div class="d-actions" style="margin-top:8px"><button class="btn" data-action="regMas">Ver anteriores</button></div>':''}`;
+ return `<div class="section"><h2>Registro de accesos y cambios</h2><div class="d-actions" style="margin-bottom:8px"><select data-reg="tipo" class="btn" aria-label="Tipo">${opt([['','Todo'],['accesos','Accesos'],['cambios','Cambios']],F.tipo||'')}</select><select data-reg="persona" class="btn" aria-label="Persona">${opt(P.map(u=>[u.id,u.name]),F.persona||'','Todas las personas')}</select></div>${cuerpo}</div>`}
+/* Respaldos en el servidor (función «respaldos»): se generan y restauran por fecha; su contenido nunca llega al navegador */
+const RESP_TIPO={hora:'Automático, por hora',dia:'Automático, diario',manual:'Pedido a mano',previo:'Antes de una restauración'};
+const respFecha=x=>new Date(x.en).toLocaleString('es-CL',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+async function cargarRespaldos(){SES.respaldos='cargando';let r;try{r=await api('GET','?accion=respaldos')}catch(e){r={status:0,j:null}}SES.respaldos=r.status===200&&r.j?r.j.respaldos:{error:(r.j&&r.j.error)||'No se pudo leer la lista de respaldos.'};render()}
+function seccionRespaldos(){const L=SES.respaldos;
+ if(L===null)setTimeout(()=>{if(SES.respaldos===null)cargarRespaldos()},0);
+ return `<div class="section"><h2>Respaldos</h2><p class="muted sm" style="margin:0 0 8px;max-width:78ch">El servidor guarda uno por hora (últimos 3 días) y uno diario (último mes) cuando hay cambios. Aquí puedes generar otro o volver a uno anterior. No se abren ni se descargan, porque traen toda la cartera.</p>
+ ${L===null||L==='cargando'?'<p class="muted sm">Cargando…</p>':!Array.isArray(L)?`<p class="err">${esc(L.error)}</p>`:`<div class="d-actions" style="margin-bottom:8px"><button class="btn pri" data-action="respCrear">Generar respaldo ahora</button></div><div class="tbl-wrap"><table class="tbl" data-respaldos><thead><tr><th>Fecha</th><th>Tipo</th><th class="num">Tamaño</th><th></th></tr></thead><tbody>${L.map(x=>`<tr><td>${esc(respFecha(x))}</td><td>${esc(RESP_TIPO[x.tipo]||x.tipo)}</td><td class="num">${x.kb.toLocaleString('es-CL')} KB</td><td><button class="btn sm" data-action="respRestaurar" data-id="${esc(x.id)}">Restaurar</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">Todavía no hay respaldos.</td></tr>'}</tbody></table></div>`}</div>`}
+async function opRespaldo(body){let r;try{r=await api('POST','?accion=respaldos',body)}catch(e){r={status:0,j:{error:'No se pudo contactar al servidor.'}}}if(r.status===200){SES.respaldos=r.j.respaldos;SES.registro=null}return r}
 function seccionTraspaso(){return STORE.mode==='servidor'&&puede('traspaso')?`<div class="section"><h2>Traspasar cartera</h2><p class="muted sm" style="margin:0 0 8px">Cuando alguien se va o cambia de equipo: lo que tiene abierto pasa a otra persona.</p><div class="d-actions"><button class="btn" data-action="ctaTraspaso">Traspasar cartera</button></div></div>`:''}
-function formCuenta(u){
+function formCuenta(u,rol){
  const yo=!!u&&u.id===(SES.yo||{}).id,fijo=yo?' disabled':'';
  const eq=[...new Set((Array.isArray(SES.cuentas)?SES.cuentas:[]).map(x=>x.equipo).filter(Boolean))];
  openModal(`<h1 style="font-size:20px">${u?'Editar cuenta':'Nueva cuenta'}</h1><form data-form="${u?'ctaEditar':'ctaCrear'}" data-id="${u?esc(u.id):''}" style="margin-top:12px"><div class="fgrid">
  <label class="f full">Nombre<input name="nombre" required value="${u?esc(u.name):''}"></label>
  ${u?'':'<label class="f full">Usuario (con él entra; por ejemplo, su correo)<input name="usuario" required autocapitalize="none" spellcheck="false"></label>'}
- <label class="f">Rol<select name="rol"${fijo}>${opt(ROLES_CTA,u?u.role:'ejecutivo')}</select>${yo?'<span class="hint">Tu propio rol lo cambia otra persona que administre las cuentas.</span>':''}</label>
+ <label class="f">Rol<select name="rol"${fijo}>${opt(ROLES_CTA,u?u.role:rol||'ejecutivo')}</select>${yo?'<span class="hint">Tu propio rol lo cambia otra persona que administre las cuentas.</span>':''}</label>
  <label class="f">Equipo (subgerencia)<input name="equipo"${fijo} list="equiposCta" value="${u?esc(u.equipo||''):''}"><span class="hint">Solo subgerentes y ejecutivos.</span></label><datalist id="equiposCta">${eq.map(e=>`<option value="${esc(e)}">`).join('')}</datalist>
  <label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" class="chk" name="admin" ${u&&u.admin?'checked':''}> También administra las cuentas</label>
  ${u?`<label class="f full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" class="chk" name="activo" ${u.activo?'checked':''}> Cuenta activa</label>`:''}
@@ -1712,11 +1743,12 @@ function renderSinSesion(){
 // Cuenta de administrador: una sola pantalla, con las cuentas y la suya
 function renderSoloCuentas(){
  const sel=$('#userSel'),chip=$('#userChip');sel.hidden=true;sel.innerHTML='';if(chip){chip.hidden=false;chip.textContent=me().name;chip.title=(me().roleLabel||'')+' · Mi cuenta'}
- $('#side').innerHTML=`<a href="#cuentas" class="active"><span>Usuarios y equipos</span></a><div class="mobile-user"><button class="btn" style="width:100%" data-action="miCuenta">${esc(me().name)} · ${esc(me().roleLabel||'')}</button></div>`;
+ const h=location.hash.slice(1),v=['registro','respaldos'].includes(h)?h:'cuentas';
+ $('#side').innerHTML=`${[['cuentas','Usuarios y equipos'],['registro','Registro'],['respaldos','Respaldos']].map(([k,l])=>`<a href="#${k}" class="${k===v?'active':''}"><span>${l}</span></a>`).join('')}<div class="mobile-user"><button class="btn" style="width:100%" data-action="miCuenta">${esc(me().name)} · ${esc(me().roleLabel||'')}</button></div>`;
  $('#main').innerHTML=`<div class="page-h"><div><h1>Cuentas</h1><p class="sub">Quién entra al CRM, con qué rol y en qué equipo. La información comercial y la configuración las lleva el gerente.</p></div></div>
- ${seccionCuentas()}<div class="section"><h2>Mi cuenta</h2><p class="sm">${esc(me().name)} · ${esc(me().roleLabel||'')}</p><div class="d-actions"><button class="btn" data-action="miClave">Cambiar mi clave</button><button class="btn danger" data-action="salir">Cerrar sesión</button></div></div>`;
+ ${v==='registro'?seccionRegistro():v==='respaldos'?seccionRespaldos():seccionCuentas()+`<div class="section"><h2>Mi cuenta</h2><p class="sm">${esc(me().name)} · ${esc(me().roleLabel||'')}</p><div class="d-actions"><button class="btn" data-action="miClave">Cambiar mi clave</button><button class="btn danger" data-action="salir">Cerrar sesión</button></div></div>`}`;
  closeDrawer();avisoConexion()}
-function render(){const solo=soloCuentas();document.body.classList.toggle('solo-cuentas',solo);if(STORE.mode==='clave'){renderSinSesion();return}if(solo){renderSoloCuentas();return}runAutomations();const rv=$('#crmRev');if(rv&&!rv.textContent){rv.textContent='rev. '+CRM_REV.n;rv.title='Revisión '+CRM_REV.n+' del '+fmtDate(CRM_REV.fecha)}const v=currentView();renderNav(v);const kA=$('#main .kanban.fija'),kP=kA&&render._v===v?[kA.scrollLeft,kA.scrollTop]:null;render._v=v;$('#main').innerHTML=avisosCuentas()+VIEWS[v]();altoKanban();const kN=$('#main .kanban.fija');if(kN&&kP){kN.scrollLeft=kP[0];kN.scrollTop=kP[1]}if(CUR)refreshDrawer();joanCtxAct();avisoConexion()}
+function render(){const solo=soloCuentas();document.body.classList.toggle('solo-cuentas',solo);if(STORE.mode==='clave'){renderSinSesion();return}if(solo){renderSoloCuentas();return}runAutomations();const rv=$('#crmRev');if(rv&&!rv.textContent){rv.textContent='rev. '+CRM_REV.n;rv.title='Revisión '+CRM_REV.n+' del '+fmtDate(CRM_REV.fecha)}const v=currentView();renderNav(v);const kA=$('#main .kanban.fija'),kP=kA&&render._v===v?[kA.scrollLeft,kA.scrollTop]:null;render._v=v;$('#main').innerHTML=avisosCuentas()+avisoCartera()+VIEWS[v]();altoKanban();const kN=$('#main .kanban.fija');if(kN&&kP){kN.scrollLeft=kP[0];kN.scrollTop=kP[1]}if(CUR)refreshDrawer();joanCtxAct();avisoConexion()}
 function toast(msg){const t=$('#toast');t.innerHTML=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,4200)}
 function openDrawer(html){$('#drawerLayer').innerHTML=`<div class="overlay" data-action="closeDrawer"></div><aside class="drawer" role="dialog" aria-modal="true">${html}</aside>`}
 function closeDrawer(){$('#drawerLayer').innerHTML='';CUR=null;joanCtxAct()}
@@ -2483,7 +2515,7 @@ function viewConfig(){
  const R=S.config;const admin=puede('config');const sesion=STORE.mode==='servidor'&&SES.yo;
  return `<div class="page-h"><div><h1>Configuración</h1><p class="sub">Reglas del motor de alertas, indicadores económicos y metas. ${admin?'':'Solo el gerente puede modificarlas.'}</p><p class="muted sm" style="margin:4px 0 0">CRM Comercial, revisión ${CRM_REV.n} del ${fmtDate(CRM_REV.fecha)}: ${esc(CRM_REV.nota)}.</p></div></div>
  ${sesion?`<div class="section" style="margin-top:0"><h2>Mi cuenta</h2><p class="sm">${esc(me().name)} · ${esc(me().roleLabel||'')}${me().equipo?' · equipo '+esc(me().equipo):''}</p><div class="d-actions"><button class="btn" data-action="miClave">Cambiar mi clave</button><button class="btn danger" data-action="salir">Cerrar sesión</button></div></div>`:''}
- ${seccionCuentas()}${seccionTraspaso()}
+ ${seccionCuentas()}${sesion&&puede('cuentas')?seccionRegistro():''}${sesion&&puede('respaldos')?seccionRespaldos():''}${seccionTraspaso()}
  ${cargaSection()}${listasSection()}
  <form data-form="config"><fieldset ${admin?'':'disabled'}>
  <div class="section" style="margin-top:0"><h2>Seguimiento de ofertas entregadas (Upside): días desde la entrega o el último seguimiento</h2><div class="fgrid"><label class="f">Recordatorio<input type="number" min="1" name="f_remind" value="${R.followup.remind}"></label><label class="f">Alerta amarilla<input type="number" min="1" name="f_yellow" value="${R.followup.yellow}"></label><label class="f">Alerta roja<input type="number" min="1" name="f_red" value="${R.followup.red}"></label><label class="f">Aviso de vencimiento de oferta<input type="number" min="1" name="offerExpiry" value="${R.offerExpiry}"></label></div></div>
@@ -2896,13 +2928,17 @@ const ACTIONS={
  salir:()=>salir(),
  avisosVistos:async()=>{const L=SES.avisos||[];if(!L.length)return;let r;try{r=await api('POST','?accion=avisos-vistos',{hasta:Math.max(...L.map(a=>a.n))})}catch(e){r={status:0}}if(r.status!==200)return toast('No se pudo marcar como leído.');SES.avisos=r.j.avisosCuentas||[];render()},
  ctaFiltro:d=>{UI.ctaFiltro=UI.ctaFiltro===d.v?'':d.v;render()},
- ctaNueva:()=>formCuenta(null),
+ ctaNueva:d=>formCuenta(null,d&&d.rol),
+ regMas:()=>cargarRegistro(true),
+ respCrear:async(d,t)=>{if(t)t.disabled=true;const r=await opRespaldo({op:'crear'});render();toast(r.status===200?'Respaldo generado.':esc(r.j&&r.j.error||'No se pudo.'))},
+ respRestaurar:d=>{const x=(SES.respaldos||[]).find(x=>x.id===d.id);if(!x)return;openModal(`<h1 style="font-size:20px">Restaurar el respaldo del ${esc(respFecha(x))}</h1><p>Toda la cartera vuelve a como estaba en ese momento, para todas las personas. Lo que se registró después deja de verse.</p><p class="sm muted">Antes se guarda el estado actual como «Antes de una restauración», por si hay que volver. Las cuentas, la configuración y las metas no cambian. El gerente recibe un aviso.</p><div class="form-foot"><button class="btn" data-action="closeModal">Cancelar</button><button class="btn danger" data-action="respRestaurarSi" data-id="${esc(x.id)}">Restaurar</button></div>`)},
+ respRestaurarSi:async(d,t)=>{if(t)t.disabled=true;const r=await opRespaldo({op:'restaurar',id:d.id});closeModal();render();toast(r.status===200?'Respaldo restaurado.':esc(r.j&&r.j.error||'No se pudo.'))},
  ctaInicial:()=>formInicial(),
  ctaInicialQuitar:async()=>{const r=await opCuenta({op:'clave-inicial',clave:''});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));closeModal();toast('Clave inicial común quitada.');cargarCuentas()},
  ctaEditar:d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(u)formCuenta(u)},
  ctaClave:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'clave',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));mostrarPartida(u.name,r.j);cargarCuentas()},
  ctaFactor:async d=>{const u=(SES.cuentas||[]).find(x=>x.id===d.id);if(!u)return;const r=await opCuenta({op:'segundo-factor',id:u.id});if(r.status!==200)return toast(esc(r.j&&r.j.error||'No se pudo.'));toast(`Segundo factor reiniciado: ${esc(u.name)} lo activa de nuevo al entrar.`);cargarCuentas()},
- ctaTraspaso:()=>{const L=Array.isArray(SES.cuentas)?SES.cuentas:S.users;openModal(`<h1 style="font-size:20px">Traspasar cartera</h1><p class="sub sm">Prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a cargo pasan a otra persona. Las actividades y tareas cerradas siguen a nombre de quien las hizo.</p><form data-form="ctaTraspasar" style="margin-top:12px"><div class="fgrid"><label class="f">Entrega<select name="de" required>${opt(L.map(u=>[u.id,u.name+(u.activo?'':' (desactivada)')]),'','Elige')}</select></label><label class="f">Recibe<select name="a" required>${opt(L.filter(u=>u.activo&&u.role!=='admin').map(u=>[u.id,u.name]),'','Elige')}</select></label></div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Traspasar</button></div></form>`)},
+ ctaTraspaso:d=>{const L=Array.isArray(SES.cuentas)?SES.cuentas:S.users;openModal(`<h1 style="font-size:20px">Traspasar cartera</h1><p class="sub sm">Prospectos, planes, oportunidades, ofertas, tareas abiertas y empresas a cargo pasan a otra persona. Las actividades y tareas cerradas siguen a nombre de quien las hizo.</p><form data-form="ctaTraspasar" style="margin-top:12px"><div class="fgrid"><label class="f">Entrega<select name="de" required>${opt(L.map(u=>[u.id,u.name+(u.activo?'':' (desactivada)')]),(d&&d.de)||'','Elige')}</select></label><label class="f">Recibe<select name="a" required>${opt(L.filter(u=>u.activo&&u.role!=='admin').map(u=>[u.id,u.name]),'','Elige')}</select></label></div><p class="err" data-err></p><div class="form-foot"><button type="button" class="btn" data-action="closeModal">Cancelar</button><button class="btn pri" type="submit">Traspasar</button></div></form>`)},
  repGran:d=>{UI.repGran=d.v;UI.repPer='';render()},
  repTab:d=>{UI.repTab=d.v;render()},
  prGran:d=>{UI.prGran=d.v;UI.prPer='';render()},
@@ -3233,7 +3269,7 @@ const SUBMITS={
  miClave:async(d,f)=>{if(d.nueva!==d.repetir)return setErr(f,'Las dos claves nuevas no coinciden.');let r;try{r=await api('POST','?accion=cambiar-clave',{actual:String(d.actual||''),nueva:String(d.nueva||'')})}catch(e){return setErr(f,'No se pudo contactar al servidor.')}if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo cambiar la clave.');closeModal();toast('Clave cambiada.')},
  ctaInicial:async(d,f)=>{const r=await opCuenta({op:'clave-inicial',clave:String(d.clave||'')});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Clave inicial común guardada.');cargarCuentas()},
  ctaCrear:async(d,f)=>{const r=await opCuenta({op:'crear',usuario:String(d.usuario||'').trim(),nombre:String(d.nombre||'').trim(),rol:d.rol,equipo:String(d.equipo||'').trim(),admin:!!d.admin});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo crear.');mostrarPartida(String(d.nombre||''),r.j);cargarCuentas();refreshFromServer(true)},
- ctaEditar:async(d,f)=>{const r=await opCuenta({op:'editar',id:f.dataset.id,nombre:String(d.nombre||'').trim(),...(f.dataset.id===(SES.yo||{}).id?{}:{rol:d.rol,equipo:String(d.equipo||'').trim()}),admin:!!d.admin,activo:!!d.activo});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();toast('Cuenta actualizada.');cargarCuentas();refreshFromServer(true)},
+ ctaEditar:async(d,f)=>{const r=await opCuenta({op:'editar',id:f.dataset.id,nombre:String(d.nombre||'').trim(),...(f.dataset.id===(SES.yo||{}).id?{}:{rol:d.rol,equipo:String(d.equipo||'').trim()}),admin:!!d.admin,activo:!!d.activo});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo guardar.');closeModal();if(r.j.cartera)openModal(`<h1 style="font-size:20px">${esc(String(d.nombre||''))} tiene cartera a su nombre</h1><p class="sm">La cuenta quedó actualizada. Al gerente le aparece un aviso para que decida a quién se la traspasa.</p><div class="form-foot"><button class="btn pri" data-action="closeModal">Entendido</button></div>`);else toast('Cuenta actualizada.');cargarCuentas();refreshFromServer(true)},
  ctaTraspasar:async(d,f)=>{if(!d.de||!d.a||d.de===d.a)return setErr(f,'Elige dos personas distintas.');const r=await opCuenta({op:'traspasar',de:d.de,a:d.a});if(r.status!==200)return setErr(f,(r.j&&r.j.error)||'No se pudo traspasar.');const n=r.j.traspasados||{};const tot=Object.values(n).reduce((a,b)=>a+b,0);closeModal();toast(tot?`Listo: ${tot} registros traspasados.`:'No había nada que traspasar.');refreshFromServer(true)},
  quick:(d,f)=>{
   if(!d.ent)return setErr(f,'Selecciona a qué registro corresponde la actividad.');
@@ -3841,6 +3877,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-action]');
 document.addEventListener('submit',e=>{const f=e.target;if(!f.dataset.form)return;e.preventDefault();const fd=new FormData(f);const d={};for(const[k,v]of fd.entries()){if(!(k in d))d[k]=v}f.querySelectorAll('input[type=checkbox][name]').forEach(c=>{if(c.name!=='contactIds')d[c.name]=c.checked});f.dataset.ver=(e.submitter&&e.submitter.dataset&&e.submitter.dataset.ver)||'';const fn=SUBMITS[f.dataset.form];if(fn)fn(d,f)});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.dataset.filter!==undefined){UI[t.dataset.filter]=t.value;render();return}
+ if(t.dataset.reg){SES.regF=Object.assign({},SES.regF,{[t.dataset.reg]:t.value});cargarRegistro();render();return}
  if(t.dataset.targetStatus){const[pid,cid]=t.dataset.targetStatus.split('|');const p=byId(S.plans,pid);const tg=p.targets.find(x=>x.companyId===cid);const old=tg.status;tg.status=t.value;if(t.value==='Descartado'&&tg.leadId)S.tasks.filter(x=>x.planId===p.id&&x.entityId===tg.leadId&&isOpenTask(x)).forEach(x=>x.status='Cancelada');audit(p.name,'Estado de '+cname(cid),old,t.value);save();render();toast(t.value==='Descartado'?'Empresa descartada. Sus tareas pendientes del plan se cancelaron.':'Estado actualizado.');return}
  // CRM FS: el único Excel que entra es la carga inicial, una vez por persona. La importación semanal del funnel (fxImportFile) no tiene entrada en la pantalla.
  if(t.hasAttribute('data-carga')&&t.files&&t.files[0]){const f=t.files[0];t.value='';cargaImportar(f);return}
@@ -3868,7 +3905,7 @@ document.addEventListener('dragend',e=>{const c=e.target.closest&&e.target.close
 document.addEventListener('dragover',e=>{const c=e.target.closest&&e.target.closest('[data-drop],[data-ldrop]');if(c){e.preventDefault();document.querySelectorAll('.col.over').forEach(x=>x!==c&&x.classList.remove('over'));c.classList.add('over')}});
 document.addEventListener('drop',e=>{const c=e.target.closest&&e.target.closest('[data-drop],[data-ldrop]');if(!c)return;e.preventDefault();c.classList.remove('over');const v=e.dataTransfer.getData('text/plain');
  if(v.startsWith('lead:')){if(c.dataset.ldrop)moveLead(v.slice(5),c.dataset.ldrop)}else if(c.dataset.drop)moveStage(v,c.dataset.drop)});
-window.addEventListener('hashchange',()=>{closeNav();render()});
+window.addEventListener('hashchange',()=>{closeNav();if(enSesion())SES.registro=SES.respaldos=null;render()});
 
 load();render();connectStore();
 </script>

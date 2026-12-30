@@ -8,7 +8,7 @@ const KEY='fs-crm-proto-v1';const espera=ms=>new Promise(r=>setTimeout(r,ms));
 const aplicarCambios=(d,c)=>{for(const r of c.registros||[]){if(!Array.isArray(d[r.t]))d[r.t]=[];const L=d[r.t];const i=L.findIndex(x=>String(x.id)===String(r.id));
  if(r.despues===null){if(i>=0)L.splice(i,1);continue}if(i>=0){L[i]=r.despues;continue}const j=r.tras==null?-1:L.findIndex(x=>String(x.id)===String(r.tras));
  if(r.tras==null)L.unshift(r.despues);else if(j>=0)L.splice(j+1,0,r.despues);else L.push(r.despues)}for(const x of c.doc||[])d[x.k]=x.despues;return d};
-const PUEDE={g1:['traspaso','config','datos','carga','bajas','avisos','base'],ad:['cuentas']};   // como permFunciones en permisos.php
+const PUEDE={g1:['traspaso','config','datos','carga','bajas','avisos','base'],ad:['cuentas','respaldos']};   // como permFunciones en permisos.php
 const USUARIOS=[
  {id:'g1',name:'Marcela Ibarra',role:'gerente',roleLabel:'Gerente comercial',equipo:'',admin:false,activo:true},
  {id:'sN',name:'Rodrigo Valdés',role:'subgerente',roleLabel:'Subgerente comercial',equipo:'Norte',admin:false,activo:true},
@@ -36,9 +36,11 @@ function abrir({sesion=null,data,local,localUsuario,pend,pasos=[],avisos=null}){
    else if(!srv.sesion){st=401;j={error:'Inicia sesión con tu usuario.',sesion:false}}
    else if(srv.sesion==='ad'&&m==='GET'&&/accion=(leer|rev)/.test(q))j={rev:0,savedAt:0,data:null,yo:yo(),usuarios:[]};
    else if(m==='GET'&&/accion=leer/.test(q))j={rev:srv.rev,savedAt:srv.data.savedAt,data:vista(),ajustes:null,yo:yo(),usuarios:USUARIOS,avisosCuentas:srv.sesion==='g1'?srv.avisosCta||[]:[]};
-   else if(m==='GET'&&/accion=rev/.test(q))j={rev:srv.rev,avisosCuentas:srv.sesion==='g1'?srv.avisosCta||[]:[]};
+   else if(m==='GET'&&/accion=rev/.test(q))j={rev:srv.rev,avisosCuentas:srv.sesion==='g1'?srv.avisosCta||[]:[],usuarios:srv.equipo||USUARIOS};
+   else if(/accion=respaldos/.test(q)){if(m==='POST')srv.resp=(srv.resp||[]).concat(JSON.parse(o.body));j={ok:true,respaldos:[{id:'manual-20261230-101500',tipo:'manual',en:'2026-12-30T10:15:00-03:00',kb:128}]}}
+   else if(m==='GET'&&/ver=registro/.test(q)){(srv.reg=srv.reg||[]).push(q);const seg=/antes=8/.test(q);j={mas:!seg,registro:seg?[{n:3,en:'2026-12-30T08:00:00-03:00',evento:'salida',detalle:'',ip:'',persona:'Tomás Herrera',actor:'Tomás Herrera'}]:[{n:9,en:'2026-12-30T10:00:00-03:00',evento:'ingreso fallido',detalle:'clave',ip:'203.0.113.7',persona:'<b>Paula</b>',actor:''},{n:8,en:'2026-12-30T09:00:00-03:00',evento:'cuenta editada',detalle:'rol: ejecutivo → subgerente',ip:'',persona:'Paula Cifuentes',actor:'Admin Sistema'}]}}
    else if(m==='GET'&&/accion=usuarios/.test(q))j={claveInicial:!!srv.inicial,usuarios:USUARIOS.map(u=>Object.assign({usuario:u.id+'@prueba.cl',segundoFactor:true,claveTemporal:u.id==='eS1',bloqueada:false,ultimoIngreso:null},u))};
-   else if(m==='POST'&&/accion=usuarios/.test(q)){const b=JSON.parse(o.body);srv.usuarios.push(b);if(b.op==='clave-inicial')srv.inicial=b.clave;j={ok:true,claveTemporal:srv.inicial?'':'abcd-efghi-jklmn',comun:!!srv.inicial}}
+   else if(m==='POST'&&/accion=usuarios/.test(q)){const b=JSON.parse(o.body);srv.usuarios.push(b);if(b.op==='clave-inicial')srv.inicial=b.clave;j={ok:true,claveTemporal:srv.inicial?'':'abcd-efghi-jklmn',comun:!!srv.inicial,cartera:b.op==='editar'&&b.activo===false}}
    else if(/accion=avisos-vistos/.test(q)){srv.hasta=JSON.parse(o.body).hasta;srv.avisosCta=[];j={ok:true,avisosCuentas:[]}}
    else if(m==='GET')st=404,j={};
    else if(m==='POST'&&!/accion=/.test(q)){const b=JSON.parse(o.body);srv.posts.push(b);srv.rev++;
@@ -116,10 +118,14 @@ const enviar=async(t,form,valores)=>{const fm=t.w.document.querySelector(`form[d
  t.E('closeModal()');t.srv.avisosCta=[{n:7,en:'2026-12-30T09:00:00-03:00',texto:'Se creó una cuenta de gerente para <b>X</b>.',por:'Admin Sistema'}];await t.E('refreshFromServer()');
  {const a=t.w.document.querySelector('[data-avisos-cuentas]');ok(!!a&&/cuenta de gerente para <b>X<\/b>.*Lo hizo Admin Sistema/.test(a.textContent),'el gerente ve arriba el aviso de una cuenta de gerente nueva, sin recargar')}
  await t.E('ACTIONS.avisosVistos()');ok(t.srv.hasta===7&&!t.w.document.querySelector('[data-avisos-cuentas]'),'y desaparece al marcarlo como leído');
+ {const D=t.w.document;t.srv.equipo=USUARIOS.map(u=>u.id==='eN1'?Object.assign({},u,{activo:false}):u);const sin=!D.querySelector('[data-cartera-suelta]');await t.E('refreshFromServer()');const a=D.querySelector('[data-cartera-suelta]');
+ ok(sin&&!!a&&/Paula Cifuentes tiene la cuenta desactivada.*1 oportunidad/.test(a.textContent),'si desactivan a alguien con cartera, el gerente lo ve sin recargar, con lo que hay a su nombre');
+ if(a)a.querySelector('[data-action="ctaTraspaso"]').click();const de=D.querySelector('[data-form="ctaTraspasar"] [name="de"]');ok(!!de&&de.value==='eN1','y el botón abre el traspaso con esa persona elegida');
+ t.E("closeModal();S.opps.forEach(o=>o.ownerId='g1');render()");ok(!D.querySelector('[data-cartera-suelta]'),'el aviso se va al traspasarla')}
  t=abrir({sesion:'ad',data:B,local:B,localUsuario:'ad',pend:true});await espera(1500);t.E(`location.hash='oportunidades';render()`);await espera(500);
  const txt=t.w.document.querySelector('#main').textContent;
  ok(/Usuarios y equipos/.test(txt)&&/Javier Núñez/.test(txt)&&/Clave temporal/.test(txt)&&!t.w.document.querySelector('form[data-form="config"]')&&!t.w.document.querySelector('[data-action="ctaTraspaso"]'),'el administrador ve las cuentas con su estado, y nada de configuración ni traspaso, vaya donde vaya');
- ok([...t.w.document.querySelectorAll('#side a')].length===1&&t.w.document.body.classList.contains('solo-cuentas')&&!/Oportunidad de Paula/.test(t.w.document.body.querySelector('.app').textContent+JSON.stringify(t.E('S'))),'su menú tiene una sola entrada');
+ ok([...t.w.document.querySelectorAll('#side a')].length===3&&t.w.document.body.classList.contains('solo-cuentas')&&!/Oportunidad de Paula/.test(t.w.document.body.querySelector('.app').textContent+JSON.stringify(t.E('S'))),'su menú tiene solo cuentas, registro y respaldos');
  ok(![...Array(t.w.localStorage.length).keys()].some(i=>/Oportunidad de Paula/.test(t.w.localStorage.getItem(t.w.localStorage.key(i))))&&!t.srv.posts.length,'la copia comercial que tuviera en el navegador se borra, sin subirla');
  ok(!t.errores.length,'sin errores de JavaScript'+(t.errores.length?': '+t.errores.join(' | '):''));
  {const r=()=>[...t.w.document.querySelectorAll('[data-cta-resumen] .v')].map(x=>x.textContent).join(),n=()=>t.w.document.querySelectorAll('#main tbody tr').length;const antes=r();t.E(`ACTIONS.ctaFiltro({v:'bloqueadas'})`);const b=n();t.E(`ACTIONS.ctaFiltro({v:'bloqueadas'})`);
@@ -128,6 +134,19 @@ const enviar=async(t,form,valores)=>{const fm=t.w.document.querySelector(`form[d
  t.E(`ACTIONS.ctaNueva()`);
  ok(!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="usuario"]')&&!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="equipo"]'),'y crea cuentas con rol y equipo');
 
+ {const D=t.w.document,M=()=>D.querySelector('#main');
+ ok(!!D.querySelector('[data-un-admin]'),'con un solo administrador activo, el panel aconseja crear el segundo');
+ t.E('closeModal()');D.querySelector('[data-un-admin] button').click();ok(D.querySelector('[data-form="ctaCrear"] [name="rol"]').value==='admin','y el botón abre la cuenta nueva ya como administrador');t.E('closeModal()');
+ t.E(`ACTIONS.ctaEditar({id:'eN1'})`);D.querySelector('[data-form="ctaEditar"] [name="activo"]').checked=false;await enviar(t,'ctaEditar',{});ok(/tiene cartera a su nombre/.test(t.modal())&&/gerente/.test(t.modal()),'al desactivar a alguien con cartera, le dice que el gerente decidirá');t.E('closeModal()');
+ t.E("location.hash='registro'");await espera(400);
+ ok(/Intento fallido clave incorrecta/.test(M().textContent)&&/<b>Paula<\/b>/.test(M().textContent)&&/Admin Sistema/.test(M().textContent)&&/203\.0\.113\.7/.test(M().textContent),'el registro muestra accesos y cambios en palabras simples');
+ await t.E('ACTIONS.regMas()');await espera(100);ok(D.querySelectorAll('[data-registro] tbody tr').length===3&&!D.querySelector('[data-action="regMas"]'),'y trae los anteriores');
+ const s=D.querySelector('[data-reg="persona"]');s.value='eN1';s.dispatchEvent(new t.w.Event('change',{bubbles:true}));await espera(300);ok(/persona=eN1/.test(t.srv.reg.pop())&&D.querySelector('[data-reg="persona"]').value==='eN1','filtra por persona');
+ t.E("location.hash='respaldos'");await espera(400);
+ ok(/Pedido a mano/.test(M().textContent)&&!M().querySelector('[download],[data-action="backup"],a[href*="respaldos"]'),'los respaldos se listan sin enlace para abrirlos ni bajarlos');
+ D.querySelector('[data-action="respCrear"]').click();await espera(200);const c=JSON.stringify(t.srv.resp);D.querySelector('[data-action="respRestaurar"]').click();const pide=/vuelve a como estaba/.test(t.modal())&&JSON.stringify(t.srv.resp)===c;D.querySelector('[data-action="respRestaurarSi"]').click();await espera(200);
+ ok(c==='[{"op":"crear"}]'&&pide&&t.srv.resp[1].op==='restaurar'&&t.srv.resp[1].id==='manual-20261230-101500','genera uno, y para restaurar pide confirmar antes');
+ t.E("location.hash='cuentas'");await espera(400)}
  t.E(`ACTIONS.ctaInicial()`);await enviar(t,'ctaInicial',{clave:'9876543210#'});
  ok(/Sin clave inicial común/.test(txt)&&t.srv.usuarios.some(b=>b.op==='clave-inicial'&&b.clave==='9876543210#')&&/Clave inicial común activa/.test(t.w.document.querySelector('#main').textContent),'fija la clave inicial común desde Usuarios y equipos');
  t.E(`ACTIONS.ctaNueva()`);await enviar(t,'ctaCrear',{nombre:'Persona X',usuario:'persona.x',equipo:'Sur'});

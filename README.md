@@ -31,12 +31,16 @@ nunca llega a su navegador:
 |---|---|---|
 | Ejecutivo | Empresas y contactos (todos); lo suyo en prospectos, planes, oportunidades, ofertas, tareas, actividades, facturas y actas; su meta | Lo suyo. Crea empresas y contactos y edita los que creó; en una empresa de otra persona solo agrega contactos, sitios, prospectos y oportunidades |
 | Subgerente | Además, lo de su equipo y sus metas | Lo de su equipo (puede traspasar y asignar tareas dentro de él); edita todas las empresas y contactos |
-| Gerente | Todo; además, un aviso cuando se crea, cambia o reinicia una cuenta de gerente | Todo lo comercial, la configuración y las metas; carga inicial, eliminar y fusionar empresas y contactos, iniciar y restaurar los datos, traspasar carteras y descargar la base |
-| Administrador | Solo las cuentas: ningún dato comercial, tampoco empresas ni contactos | Las cuentas: crear, editar, desactivar, reiniciar clave y segundo factor, rol, equipo y clave inicial común |
+| Gerente | Todo; además, un aviso cuando se crea, cambia o reinicia una cuenta de gerente, cuando se restaura un respaldo y cuando alguien desactivado queda con cartera | Todo lo comercial, la configuración y las metas; carga inicial, eliminar y fusionar empresas y contactos, iniciar y restaurar los datos, traspasar carteras y descargar la base |
+| Administrador | Solo las cuentas: ningún dato comercial, tampoco empresas ni contactos | Las cuentas: crear, editar, desactivar, reiniciar clave y segundo factor, rol, equipo y clave inicial común. Ve el registro de accesos y cambios, y genera y restaura respaldos sin poder abrirlos ni descargarlos |
 
 Quién hace cada función reservada está en una sola tabla, `PERM_FUNCIONES` (`app/permisos.php`).
 Quien lleve la marca «También administra las cuentas» suma solo eso a su rol. Nadie cambia su
 propio rol ni su equipo.
+
+Restaurar un respaldo del servidor (`?accion=respaldos`) devuelve los registros a ese momento, para
+todas las personas. La configuración, las metas, los correlativos y las cuentas siguen como están.
+Antes se guarda el estado actual, así que se puede deshacer.
 
 En empresas y contactos queda la trazabilidad: el servidor anota quién creó cada uno
 (`createdBy`) y quién lo cambió por última vez (`updatedBy`, `updatedAt`), y la tabla `cambios`

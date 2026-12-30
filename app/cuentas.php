@@ -50,7 +50,7 @@ function ctaEvento($pdo, $usuarioId, $actorId, $evento, $detalle = '', $ip = '')
         ->execute([date('c'), $usuarioId, $actorId, $evento, $detalle, $ip]);
 }
 
-/* ---------- Avisos al gerente sobre cuentas de gerente ----------
+/* ---------- Avisos al gerente: cuentas de gerente y respaldos restaurados ----------
    Quien lleva las cuentas no ve la cartera, pero podría abrirse el paso creando una cuenta de gerente o reiniciando
    la de otra persona. Eso no se impide (es su trabajo): queda en eventos como «aviso-gerencia» y cada gerente lo ve
    al entrar hasta que lo marca como leído. Lo visto se guarda por persona en ajustes_cuentas. */
@@ -67,6 +67,22 @@ function ctaAvisosPendientes($pdo, $id) {
 function ctaAvisosVistos($pdo, $id, $hasta) {
     $max = (int) $pdo->query('SELECT COALESCE(MAX(n), 0) FROM eventos')->fetchColumn();
     $pdo->prepare('INSERT OR REPLACE INTO ajustes_cuentas (k, v) VALUES (?, ?)')->execute(['avisos_visto:' . $id, (string) max(0, min((int) $hasta, $max))]);
+}
+
+/* ---------- Registro de accesos y cambios de cuentas ----------
+   Lo ve quien administra las cuentas. No lleva datos comerciales: de un traspaso se dice quién y a quién, no cuánto. */
+const CTA_EV_ACCESO = ['ingreso', 'salida', 'ingreso fallido', 'cuenta bloqueada'];
+const CTA_REGISTRO_PAGINA = 50;
+function ctaRegistro($pdo, $tipo = '', $persona = '', $antes = 0) {
+    $en = "('" . implode("','", CTA_EV_ACCESO) . "')"; $w = ["e.evento <> 'aviso-gerencia'"]; $p = [];
+    if ($tipo === 'accesos') $w[] = "e.evento IN $en"; elseif ($tipo === 'cambios') $w[] = "e.evento NOT IN $en";
+    if ($persona !== '') { $w[] = '(e.usuario_id = ? OR e.actor_id = ?)'; array_push($p, $persona, $persona); }
+    if ($antes > 0) { $w[] = 'e.n < ?'; $p[] = (int) $antes; }
+    $st = $pdo->prepare("SELECT e.n, e.en, e.evento, COALESCE(e.detalle, '') AS detalle, COALESCE(e.ip, '') AS ip, COALESCE(u.nombre, '') AS persona, COALESCE(a.nombre, '') AS actor
+        FROM eventos e LEFT JOIN usuarios u ON u.id = e.usuario_id LEFT JOIN usuarios a ON a.id = e.actor_id WHERE " . implode(' AND ', $w) . ' ORDER BY e.n DESC LIMIT ' . (CTA_REGISTRO_PAGINA + 1));
+    $st->execute($p); $l = $st->fetchAll(PDO::FETCH_ASSOC); $mas = count($l) > CTA_REGISTRO_PAGINA;
+    $l = array_map(function ($r) { $r['n'] = (int) $r['n']; if ($r['evento'] === 'cartera traspasada') $r['detalle'] = preg_replace('/: \{.*$/s', '', $r['detalle']); return $r; }, array_slice($l, 0, CTA_REGISTRO_PAGINA));
+    return ['registro' => $l, 'mas' => $mas];
 }
 
 /* ---------- Usuarios ---------- */

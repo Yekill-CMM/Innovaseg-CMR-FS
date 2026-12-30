@@ -120,6 +120,8 @@ directorios mientras tanto, y quita la protección al terminar.
    y subgerencia. Cada una parte con la clave inicial común y la persona la
    cambia en su primer ingreso. Ahí mismo, «Clave inicial común» la cambia o la
    quita; sin ella, cada cuenta nueva recibe una clave temporal distinta.
+   Crea también un segundo administrador: si uno pierde el celular, el otro le
+   reinicia el acceso.
 
 
 7. COMPRUEBA QUE QUEDÓ PROTEGIDO
@@ -151,7 +153,8 @@ el usuario: la cuenta parte con ella, te pide cambiarla al entrar y queda como
 clave inicial común para las demás cuentas.
 
 Respaldos: el CRM guarda uno por hora (últimos 3 días) y uno por día (último
-mes) en crm-fs-privado/app/datos/historial. Igual conviene bajar una copia de
+mes) en crm-fs-privado/app/datos/historial. El administrador puede generar otro
+o volver a uno anterior en Respaldos, sin abrirlos. Igual conviene bajar una copia de
 crm-fs-privado/app/datos una vez al mes, o incluir la carpeta de inicio en los
 respaldos de cPanel (Respaldo / JetBackup).
 

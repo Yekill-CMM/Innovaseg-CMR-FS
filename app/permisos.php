@@ -51,9 +51,10 @@ const PERM_MAX_AUDIT = 2000;
 /* Quién hace cada función reservada. Para cambiarla de manos basta con esta tabla: la pantalla recibe
    la lista de cada persona (yo.puede) y muestra lo que corresponde. «cuentas» la tiene además quien
    lleve la marca «También administra las cuentas». Las funciones que trabajan sobre datos comerciales
-   (todas menos cuentas y traspaso) solo sirven en roles que los ven: no dárselas al administrador. */
+   (todas menos cuentas, respaldos y traspaso) solo sirven en roles que los ven: no dárselas al administrador. */
 const PERM_FUNCIONES = [
     'cuentas'  => ['admin'],      // crear, editar, desactivar y reiniciar cuentas; roles, equipos y clave inicial común
+    'respaldos' => ['admin'],     // generar y restaurar respaldos en el servidor, sin abrirlos ni descargarlos
     'traspaso' => ['gerente'],    // pasar la cartera de una persona a otra
     'config'   => ['gerente'],    // parámetros, metas y listas
     'datos'    => ['gerente'],    // iniciar el CRM, restaurar un respaldo, empezar de cero

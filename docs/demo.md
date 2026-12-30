@@ -25,7 +25,7 @@ La cartera: 15 empresas (energía solar y eólica, transmisión, minería, hidr�
 
 **Gerente (Marcela Ibarra).** Ve las 21 oportunidades y las metas de todos. Puede traspasar oportunidades entre personas de cualquier equipo. Es la única que elimina o fusiona empresas y contactos, y la que lleva la configuración, las metas y el traspaso de carteras (Configuración).
 
-**Administrador (admin.sistema).** Entra directo a Cuentas: quién está activo, quién no ha entrado nunca, quién está bloqueado y el último ingreso de cada uno. Crea cuentas y reinicia claves y segundos factores. No ve empresas, oportunidades ni montos. Si crea una cuenta de gerente, a Marcela le aparece un aviso.
+**Administrador (admin.sistema).** Entra directo a Cuentas: quién está activo, quién no ha entrado nunca, quién está bloqueado y el último ingreso de cada uno. Crea cuentas y reinicia claves y segundos factores. No ve empresas, oportunidades ni montos. Si crea una cuenta de gerente, a Marcela le aparece un aviso. En Registro están los accesos y los cambios de cuentas, y en Respaldos genera uno o vuelve a uno anterior, sin poder abrirlos. Si desactiva a alguien con cartera, Marcela ve el aviso y decide a quién se la traspasa.
 
 **Primer ingreso (Isidora Vega).** Su cuenta aún no se ha usado: al entrar con la clave temporal se le pide una clave propia y activar el segundo factor.
 
