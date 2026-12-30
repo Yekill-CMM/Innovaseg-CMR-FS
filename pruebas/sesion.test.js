@@ -8,6 +8,7 @@ const KEY='fs-crm-proto-v1';const espera=ms=>new Promise(r=>setTimeout(r,ms));
 const aplicarCambios=(d,c)=>{for(const r of c.registros||[]){if(!Array.isArray(d[r.t]))d[r.t]=[];const L=d[r.t];const i=L.findIndex(x=>String(x.id)===String(r.id));
  if(r.despues===null){if(i>=0)L.splice(i,1);continue}if(i>=0){L[i]=r.despues;continue}const j=r.tras==null?-1:L.findIndex(x=>String(x.id)===String(r.tras));
  if(r.tras==null)L.unshift(r.despues);else if(j>=0)L.splice(j+1,0,r.despues);else L.push(r.despues)}for(const x of c.doc||[])d[x.k]=x.despues;return d};
+const PUEDE={g1:['traspaso','config','datos','carga','bajas','avisos','base'],ad:['cuentas']};   // como permFunciones en permisos.php
 const USUARIOS=[
  {id:'g1',name:'Marcela Ibarra',role:'gerente',roleLabel:'Gerente comercial',equipo:'',admin:false,activo:true},
  {id:'sN',name:'Rodrigo Valdés',role:'subgerente',roleLabel:'Subgerente comercial',equipo:'Norte',admin:false,activo:true},
@@ -28,14 +29,17 @@ function abrir({sesion=null,data,local,localUsuario,pend,pasos=[],avisos=null}){
   if(localUsuario)w.localStorage.setItem(KEY+'-usuario',localUsuario);
   w.CompressionStream=undefined;
   w.fetch=async(url,o)=>{const q=String(url);const m=(o&&o.method)||'GET';let st=200,j;srv.cabeceras.push((o&&o.headers)||{});
+   const yo=()=>Object.assign({puede:PUEDE[srv.sesion]||[]},USUARIOS.find(u=>u.id===srv.sesion));
    const vista=()=>Object.assign({},srv.data,{users:USUARIOS,currentUser:srv.sesion});
    if(/accion=entrar/.test(q)){srv.entradas.push(JSON.parse(o.body));const p=srv.pasos.shift()||{st:401,j:{error:'Usuario o clave incorrectos.'}};st=p.st;j=p.j;if(p.sesion)srv.sesion=p.sesion}
    else if(/accion=salir/.test(q)){srv.salio=true;srv.sesion=null;j={ok:true}}
    else if(!srv.sesion){st=401;j={error:'Inicia sesión con tu usuario.',sesion:false}}
-   else if(m==='GET'&&/accion=leer/.test(q))j={rev:srv.rev,savedAt:srv.data.savedAt,data:vista(),ajustes:null,yo:USUARIOS.find(u=>u.id===srv.sesion),usuarios:USUARIOS};
-   else if(m==='GET'&&/accion=rev/.test(q))j={rev:srv.rev};
+   else if(srv.sesion==='ad'&&m==='GET'&&/accion=(leer|rev)/.test(q))j={rev:0,savedAt:0,data:null,yo:yo(),usuarios:[]};
+   else if(m==='GET'&&/accion=leer/.test(q))j={rev:srv.rev,savedAt:srv.data.savedAt,data:vista(),ajustes:null,yo:yo(),usuarios:USUARIOS,avisosCuentas:srv.sesion==='g1'?srv.avisosCta||[]:[]};
+   else if(m==='GET'&&/accion=rev/.test(q))j={rev:srv.rev,avisosCuentas:srv.sesion==='g1'?srv.avisosCta||[]:[]};
    else if(m==='GET'&&/accion=usuarios/.test(q))j={claveInicial:!!srv.inicial,usuarios:USUARIOS.map(u=>Object.assign({usuario:u.id+'@prueba.cl',segundoFactor:true,claveTemporal:u.id==='eS1',bloqueada:false,ultimoIngreso:null},u))};
    else if(m==='POST'&&/accion=usuarios/.test(q)){const b=JSON.parse(o.body);srv.usuarios.push(b);if(b.op==='clave-inicial')srv.inicial=b.clave;j={ok:true,claveTemporal:srv.inicial?'':'abcd-efghi-jklmn',comun:!!srv.inicial}}
+   else if(/accion=avisos-vistos/.test(q)){srv.hasta=JSON.parse(o.body).hasta;srv.avisosCta=[];j={ok:true,avisosCuentas:[]}}
    else if(m==='GET')st=404,j={};
    else if(m==='POST'&&!/accion=/.test(q)){const b=JSON.parse(o.body);srv.posts.push(b);srv.rev++;
     if(srv.avisos){j={rev:srv.rev,avisos:srv.avisos,data:vista()};srv.avisos=null}else if(b.cambios){aplicarCambios(srv.data,b.cambios);j={rev:srv.rev,registros:[],doc:{}}}else{srv.data=b.data;j={rev:srv.rev,data:vista()}}}
@@ -102,12 +106,25 @@ const enviar=async(t,form,valores)=>{const fm=t.w.document.querySelector(`form[d
  ok(/Mi cuenta/.test(t.w.document.querySelector('#main').textContent)&&!!t.w.document.querySelector('[data-action="salir"]'),'sí ve «Mi cuenta» con cambiar clave y cerrar sesión');
  ok(t.E('asignables().map(u=>u.id).join()')==='eN1','solo se puede asignar a sí misma');
  t=abrir({sesion:'sN',data:B});await espera(800);
- ok(t.E('asignables().map(u=>u.id).sort().join()')==='eN1,eN2,sN'&&t.E('seesAll()')&&!t.E('esAdmin()'),'el subgerente asigna a su equipo y ve la vista del equipo, sin administrar');
+ ok(t.E('asignables().map(u=>u.id).sort().join()')==='eN1,eN2,sN'&&t.E('seesAll()')&&!t.E("puede('cuentas')||puede('config')||puede('bajas')"),'el subgerente asigna a su equipo y ve la vista del equipo, sin administrar');
  t=abrir({sesion:'g1',data:B});await espera(800);t.E(`location.hash='config';render()`);
- ok(t.E('asignables().length')===6&&!!t.w.document.querySelector('form[data-form="config"] fieldset[disabled]')&&!t.w.document.querySelector('[data-funnel]'),'el gerente asigna a cualquiera, con la configuración en solo lectura (y sin importar funnel: nada entra por Excel)');
- t=abrir({sesion:'ad',data:B});await espera(800);t.E(`location.hash='config';render()`);await espera(500);
+ {const D=t.w.document,m=D.querySelector('#main').textContent;
+ ok(t.E('asignables().length')===5&&!D.querySelector('form[data-form="config"] fieldset[disabled]')&&!D.querySelector('[data-funnel]'),'el gerente asigna a cualquiera menos al administrador y cambia la configuración (sin importar funnel: nada entra por ahí)');
+ ok(!!D.querySelector('[data-restore]')&&!!D.querySelector('[data-carga]')&&!!D.querySelector('[data-action="ctaTraspaso"]')&&!!D.querySelector('[data-action="eliminados"],[data-action="backup"]')&&!/Usuarios y equipos/.test(m)&&!D.querySelector('[name="t_ad"]')&&!!D.querySelector('[name="t_eN1"]'),'ahí tiene restaurar, carga inicial, traspaso y metas, pero no las cuentas')}
+ t.E('ACTIONS.ctaTraspaso()');
+ ok([...t.w.document.querySelectorAll('[data-form="ctaTraspasar"] [name="a"] option')].map(o=>o.value).filter(Boolean).sort().join()==='eN1,eN2,eS1,g1,sN','y traspasa carteras entre personas, nunca al administrador');
+ t.E('closeModal()');t.srv.avisosCta=[{n:7,en:'2026-12-30T09:00:00-03:00',texto:'Se creó una cuenta de gerente para <b>X</b>.',por:'Admin Sistema'}];await t.E('refreshFromServer()');
+ {const a=t.w.document.querySelector('[data-avisos-cuentas]');ok(!!a&&/cuenta de gerente para <b>X<\/b>.*Lo hizo Admin Sistema/.test(a.textContent),'el gerente ve arriba el aviso de una cuenta de gerente nueva, sin recargar')}
+ await t.E('ACTIONS.avisosVistos()');ok(t.srv.hasta===7&&!t.w.document.querySelector('[data-avisos-cuentas]'),'y desaparece al marcarlo como leído');
+ t=abrir({sesion:'ad',data:B,local:B,localUsuario:'ad',pend:true});await espera(1500);t.E(`location.hash='oportunidades';render()`);await espera(500);
  const txt=t.w.document.querySelector('#main').textContent;
- ok(/Usuarios y equipos/.test(txt)&&/Javier Núñez/.test(txt)&&/Clave temporal/.test(txt)&&!t.w.document.querySelector('form[data-form="config"] fieldset[disabled]'),'el administrador ve las cuentas con su estado y cambia la configuración');
+ ok(/Usuarios y equipos/.test(txt)&&/Javier Núñez/.test(txt)&&/Clave temporal/.test(txt)&&!t.w.document.querySelector('form[data-form="config"]')&&!t.w.document.querySelector('[data-action="ctaTraspaso"]'),'el administrador ve las cuentas con su estado, y nada de configuración ni traspaso, vaya donde vaya');
+ ok([...t.w.document.querySelectorAll('#side a')].length===1&&t.w.document.body.classList.contains('solo-cuentas')&&!/Oportunidad de Paula/.test(t.w.document.body.querySelector('.app').textContent+JSON.stringify(t.E('S'))),'su menú tiene una sola entrada');
+ ok(![...Array(t.w.localStorage.length).keys()].some(i=>/Oportunidad de Paula/.test(t.w.localStorage.getItem(t.w.localStorage.key(i))))&&!t.srv.posts.length,'la copia comercial que tuviera en el navegador se borra, sin subirla');
+ ok(!t.errores.length,'sin errores de JavaScript'+(t.errores.length?': '+t.errores.join(' | '):''));
+ {const r=()=>[...t.w.document.querySelectorAll('[data-cta-resumen] .v')].map(x=>x.textContent).join(),n=()=>t.w.document.querySelectorAll('#main tbody tr').length;const antes=r();t.E(`ACTIONS.ctaFiltro({v:'bloqueadas'})`);const b=n();t.E(`ACTIONS.ctaFiltro({v:'bloqueadas'})`);
+ ok(antes==='6,6,0,0'&&b===1&&n()===6,'el panel cuenta activas, sin ingresar nunca, bloqueadas y desactivadas, y filtra la lista: '+antes)}
+ t.E(`ACTIONS.ctaEditar({id:'ad'})`);{const s=t.w.document.querySelector('[data-form="ctaEditar"] [name="rol"]');await enviar(t,'ctaEditar',{nombre:'Admin S.'});const b=t.srv.usuarios.pop();ok(s.disabled&&b.nombre==='Admin S.'&&!('rol' in b)&&!('equipo' in b),'en su propia cuenta no puede tocar el rol ni el equipo')}
  t.E(`ACTIONS.ctaNueva()`);
  ok(!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="usuario"]')&&!!t.w.document.querySelector('form[data-form="ctaCrear"] [name="equipo"]'),'y crea cuentas con rol y equipo');
 

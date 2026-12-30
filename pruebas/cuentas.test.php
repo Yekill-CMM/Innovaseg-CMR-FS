@@ -96,18 +96,18 @@ $S['eS3'] = null;
 
 echo "5. Datos: cada rol recibe solo lo suyo\n";
 [$c, $x] = $req('POST', '', ['baseRev' => 0, 'data' => datosPrueba()], $S['eN1']);
-$ok($c === 403, 'con el CRM vacío, solo el administrador lo inicia');
-[$c, $r] = $req('POST', '', ['baseRev' => 0, 'data' => datosPrueba()], $S['ad']);
-$ok($c === 200, 'el administrador carga los datos iniciales');
+$ok($c === 403, 'con el CRM vacío, solo el gerente lo inicia');
+[$c, $r] = $req('POST', '', ['baseRev' => 0, 'data' => datosPrueba()], $S['g1']);
+$ok($c === 200, 'el gerente carga los datos iniciales');
 $ver = function ($quien) use ($req, &$S) { [, $d] = $req('GET', '?accion=leer', null, $S[$quien]); return $d; };
 $malos = [];
-foreach (['g1', 'sN', 'eN1', 'eS4', 'ad'] as $quien) {
+foreach (['g1', 'sN', 'eN1', 'eS4'] as $quien) {
     $d = $ver($quien); $j = json_encode($d, JSON_UNESCAPED_UNICODE);
     foreach (array_column(EQUIPO_PRUEBA, 0) as $u) if ((strpos($j, "marca-$u") !== false) !== in_array($u, alcancePrueba($quien), true)) $malos[] = "$quien/$u";
     if ($d->yo->id !== $quien || $d->data->currentUser !== $quien) $malos[] = "$quien: sesión";
 }
-$ok(!$malos, 'gerente, subgerente, ejecutivos y administrador reciben exactamente su alcance' . ($malos ? ': ' . implode(', ', $malos) : ''));
-[$c] = $req('POST', '?accion=ajustes', ['ajustes' => ['uf' => 40000, 'targets' => ['eN1' => 1, 'eN2' => 2, 'eS1' => 3], 'metas' => ['2027' => ['venta' => []]]]], $S['ad']);
+$ok(!$malos, 'gerente, subgerente y ejecutivos reciben exactamente su alcance' . ($malos ? ': ' . implode(', ', $malos) : ''));
+[$c] = $req('POST', '?accion=ajustes', ['ajustes' => ['uf' => 40000, 'targets' => ['eN1' => 1, 'eN2' => 2, 'eS1' => 3], 'metas' => ['2027' => ['venta' => []]]]], $S['g1']);
 $d = $ver('eN1'); [, $rv] = $req('GET', '?accion=rev', null, $S['eN1']);
 $ok($c === 200 && array_keys(get_object_vars($d->ajustes->targets)) === ['eN1'] && !isset($d->ajustes->metas) && array_keys(get_object_vars($rv->ajustes->targets)) === ['eN1'], 'los ajustes que recibe (al leer y al revisar la versión) tampoco traen metas ajenas');
 
@@ -116,7 +116,7 @@ $d = $ver('eN1'); $data = $d->data;
 $por($data->opps, 'O_eN1')->prob = 60;
 [$c, $r] = $req('POST', '', ['baseRev' => $d->rev, 'data' => $data], $S['eN1']);
 $ok($c === 200 && empty($r->avisos), 'Paula guarda su oportunidad');
-$todo = $ver('ad')->data;
+$todo = $ver('g1')->data;
 $ok($por($todo->opps, 'O_eN1')->prob === 60 && count($todo->opps) === 12 && count($todo->tasks) === 12, 'y los datos completos conservan todo lo que ella no ve');
 $fila = $db()->query("SELECT usuario, origen FROM cambios WHERE tabla='opps' AND registro='O_eN1' ORDER BY n DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
 $ok($fila['usuario'] === 'eN1' && $fila['origen'] === 'pantalla', '«cambios» registra que fue Paula');
@@ -132,12 +132,20 @@ $d = $ver('eN1'); $data = $d->data; $data->leads[] = (object) ['name' => 'sin id
 $ok($c === 422 && !empty($r->rechazo) && isset($r->data) && strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-sN') === false, 'un rechazo (422: datos mal formados) tampoco filtra datos ajenos');
 $d = $ver('eN1'); $data = $d->data; $por($data->companies, 'C1')->notes = 'Visita en enero'; $por($data->companies, 'C2')->notes = 'no';
 [$c, $r] = $req('POST', '', ['baseRev' => $d->rev, 'data' => $data], $S['eN1']);
-$todoE = $ver('ad')->data->companies; $c1 = $por($todoE, 'C1'); $c2 = $por($todoE, 'C2');
+$todoE = $ver('g1')->data->companies; $c1 = $por($todoE, 'C1'); $c2 = $por($todoE, 'C2');
 $ok($c === 200 && count($r->avisos) === 1 && $c1->notes === 'Visita en enero' && $c1->updatedBy === 'eN1' && !isset($c2->notes), 'Paula edita la empresa que creó (queda anotado que fue ella), no la que creó otra persona');
-[$c] = $req('POST', '', ['baseRev' => $d->rev, 'data' => $d->data, 'reemplazo' => true], $S['g1']);
-$ok($c === 403, 'solo el administrador reemplaza todos los datos (restaurar un respaldo)');
+[$c] = $req('POST', '', ['baseRev' => $d->rev, 'data' => $d->data, 'reemplazo' => true], $S['sN']);
+$ok($c === 403, 'solo el gerente reemplaza todos los datos (restaurar un respaldo)');
 [$c] = $req('POST', '?accion=ajustes', ['ajustes' => ['uf' => 1]], $S['sN']);
-$ok($c === 403, 'solo el administrador guarda la configuración');
+$ok($c === 403, 'solo el gerente guarda la configuración');
+[$c, $d] = $req('GET', '?accion=leer', null, $S['ad']);
+$ok($c === 200 && $d->data === null && $d->usuarios === [] && $d->yo->puede === ['cuentas'] && !isset($d->ajustes) && !isset($d->almacen), 'al administrador, leer le responde solo quién es: ningún dato comercial');
+$malos = []; $cab = ['companies' => [], 'opps' => []];
+foreach ([['GET', '?accion=historial&tabla=opps&id=O_eN2', null], ['GET', '?accion=eliminados', null], ['GET', '?accion=agente', null], ['GET', '?accion=otra', null], ['POST', '', ['baseRev' => 1, 'data' => $cab]], ['POST', '', ['baseRev' => 1, 'data' => $cab, 'reemplazo' => true]],
+    ['POST', '', ['baseRev' => 1, 'cambios' => ['registros' => [], 'doc' => []]]], ['POST', '?accion=ajustes', ['ajustes' => ['uf' => 1]]], ['POST', '?accion=restaurar', ['tabla' => 'opps', 'id' => 'O_eN2']], ['POST', '?accion=agente-escribir', ['ops' => [[]]]], ['POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'eN3']]] as [$m, $q, $b]) {
+    [$c, $r] = $req($m, $q, $b, $S['ad']); if ($c !== 403 || strpos(json_encode($r, JSON_UNESCAPED_UNICODE), 'marca-') !== false) $malos[] = "$m $q: $c";
+}
+$ok(!$malos && count($ver('g1')->data->opps) === 12, 'ni historial, eliminados, guardar, restaurar, configuración, agente o traspaso: todo responde 403 y nada cambia' . ($malos ? ': ' . implode(', ', $malos) : ''));
 
 echo "7. Historial, eliminados y recuperación\n";
 [, $h] = $req('GET', '?accion=historial&tabla=opps&id=O_eN2', null, $S['eN1']);
@@ -153,8 +161,11 @@ $ok(!$e1->eliminados && count($e2->eliminados) === 1, 'los eliminados de Tomás 
 $ok($c === 403 && $c2 === 200, 'y solo él (o su jefatura) lo recupera');
 
 echo "8. Traspaso de cartera\n";
-[$c, $r] = $req('POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'eN3'], $S['ad']);
-$todo = $ver('ad')->data;
+[$c, $r] = $req('POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'ad'], $S['g1']);
+[$c2] = $req('POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'eN3'], $S['sN']);
+$ok($c === 400 && $c2 === 403, 'la cartera no se traspasa al administrador, y un subgerente no usa esta función');
+[$c, $r] = $req('POST', '?accion=usuarios', ['op' => 'traspasar', 'de' => 'eN4', 'a' => 'eN3'], $S['g1']);
+$todo = $ver('g1')->data;
 $ok($c === 200 && $por($todo->opps, 'O_eN4')->ownerId === 'eN3' && $por($todo->leads, 'L_eN4')->ownerId === 'eN3' && $por($todo->tasks, 'T_eN4')->assigneeId === 'eN3', 'la cartera de Diego pasa a Camila (prospectos, oportunidades y tareas abiertas)');
 $ok($por($todo->activities, 'A_eN4')->userId === 'eN4', 'sus actividades siguen a su nombre: el historial conserva quién hizo cada cosa');
 $ok(strpos(json_encode($ver('eN3')), 'marca-eN4') !== false, 'Camila ya ve lo traspasado');
@@ -192,5 +203,28 @@ $ok($c === 400 && strpos($x->error, 'comparten') !== false, 'nadie puede dejar l
 $req('POST', '?accion=usuarios', ['op' => 'clave-inicial', 'clave' => ''], $S['ad']);
 [, $x] = $crea('sin.comun');
 $ok(!$x->comun && strlen($x->claveTemporal) >= 14, 'al quitarla, cada cuenta nueva vuelve a recibir una temporal propia');
+
+echo "11. Nadie se da su propio rol, y el gerente se entera de las cuentas de gerente\n";
+$cta = function ($b, $q = 'ad') use ($req, &$S) { return $req('POST', '?accion=usuarios', $b, $S[$q]); };
+$av = function ($q = 'g1') use ($req, &$S) { [, $r] = $req('GET', '?accion=rev', null, $S[$q]); return array_map(function ($a) { return $a->texto; }, $r->avisosCuentas ?? []); };
+[$c] = $cta(['op' => 'editar', 'id' => 'ad', 'rol' => 'gerente']); [$c2] = $cta(['op' => 'editar', 'id' => 'ad', 'nombre' => 'Admin Sistema 2']);
+$ok($c === 400 && $c2 === 200 && ctaFila($CTA, 'ad')['rol'] === 'admin', 'el administrador no se cambia su propio rol; su nombre sí');
+$cta(['op' => 'editar', 'id' => 'eN2', 'admin' => true]);
+[$c] = $cta(['op' => 'editar', 'id' => 'eN2', 'rol' => 'gerente'], 'eN2'); [$c2] = $cta(['op' => 'editar', 'id' => 'eN2', 'equipo' => 'Sur'], 'eN2'); [$c3] = $req('GET', '?accion=usuarios', null, $S['eN2']);
+$ok($c === 400 && $c2 === 400 && $c3 === 200, 'tampoco un ejecutivo que además administra cuentas: ni rol ni equipo');
+$cta(['op' => 'editar', 'id' => 'eN2', 'admin' => false]);
+$ok($av() === [], 'cambios en cuentas que no son de gerente no avisan');
+[, $g] = $cta(['op' => 'crear', 'usuario' => 'otra.gerente', 'nombre' => 'Otra Gerente', 'rol' => 'gerente']);
+[, $l] = $req('GET', '?accion=leer', null, $S['g1']);
+$ok($av() === ['Se creó una cuenta de gerente para Otra Gerente.'] && $l->avisosCuentas[0]->por === 'Admin Sistema 2', 'al crear una cuenta de gerente, la gerente recibe el aviso con quién lo hizo');
+$ok($av('sN') === [] && $av('ad') === [] && ctaAvisosPendientes($CTA, $g->id) === [], 'nadie más lo recibe, y la cuenta nueva parte sin avisos');
+[$c] = $req('POST', '?accion=avisos-vistos', ['hasta' => 999999], $S['ad']); [$c2] = $req('POST', '?accion=avisos-vistos', ['hasta' => 999999], $S['eN1']);
+$ok($c === 403 && $c2 === 403 && count($av()) === 1, 'el administrador no lo puede marcar como leído');
+[$c] = $req('POST', '?accion=avisos-vistos', ['hasta' => 999999], $S['g1']);
+$ok($c === 200 && $av() === [], 'la gerente sí');
+$cta(['op' => 'editar', 'id' => 'eS4', 'rol' => 'gerente']); $cta(['op' => 'clave', 'id' => $g->id]); $cta(['op' => 'segundo-factor', 'id' => $g->id]); $cta(['op' => 'editar', 'id' => $g->id, 'activo' => false]);
+$t = $av(); $ok(count($t) === 4 && strpos($t[3], 'pasó a ser de gerente') && strpos($t[2], 'reinició la clave') && strpos($t[1], 'segundo factor') && strpos($t[0], 'desactivada'), 'también avisa si alguien pasa a gerente, o si se reinicia o desactiva una cuenta de gerente (y marcar «todo» antes no tapó lo nuevo)');
+$cta(['op' => 'editar', 'id' => 'g1', 'rol' => 'ejecutivo', 'equipo' => 'Norte']); $cta(['op' => 'editar', 'id' => 'g1', 'rol' => 'gerente']);
+$ok(count($av()) === 6, 'quitarle el rol a la gerente y devolvérselo no le borra los avisos pendientes');
 
 exit($fallas ? 1 : 0);

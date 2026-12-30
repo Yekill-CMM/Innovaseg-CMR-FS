@@ -16,7 +16,7 @@ const EQUIPO_PRUEBA = [
     ['ad', 'admin.sistema', 'Admin Sistema', 'admin', '', true],
 ];
 const ALCANCE_PRUEBA = [   // quién ve lo de quién
-    'g1' => '*', 'ad' => '*',
+    'g1' => '*', 'ad' => [],   // el administrador solo lleva las cuentas
     'sN' => ['sN', 'eN1', 'eN2', 'eN3', 'eN4'], 'sS' => ['sS', 'eS1', 'eS2', 'eS3', 'eS4'],
 ];
 function alcancePrueba($id) {

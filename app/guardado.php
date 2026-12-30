@@ -164,7 +164,7 @@ function guardCodigos($full, $nuevo, $ctx) {
         $id = (string) $o->id;
         if (isset($F[$id])) {                                          // ya existía: el código no cambia
             $antes = permTxt($F[$id], 'code');
-            if (permTxt($o, 'code') !== $antes && !$ctx->admin) { $avisos[] = 'El código de la oportunidad «' . permNombre('opps', $F[$id]) . "» lo asigna el CRM y no se cambia (sigue siendo $antes)."; $o->code = $antes; }
+            if (permTxt($o, 'code') !== $antes && !permCtxPuede($ctx, 'datos')) { $avisos[] = 'El código de la oportunidad «' . permNombre('opps', $F[$id]) . "» lo asigna el CRM y no se cambia (sigue siendo $antes)."; $o->code = $antes; }
             continue;
         }
         $c = strtoupper(trim(permTxt($o, 'code')));

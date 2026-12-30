@@ -11,27 +11,28 @@
      editar; la actividad sí la actualiza quien tiene al dueño del registro en su alcance
      (sin cambiar su autor ni su registro: ver permEditaActividad).
    - Alcance: ejecutivo = lo suyo; subgerente = lo suyo y lo de su equipo;
-     gerente y administrador = todo.
+     gerente = todo; administrador = nada (solo lleva las cuentas: no recibe ni cambia
+     ningún dato comercial, tampoco empresas ni contactos).
    - Metas (config.targets): solo las de las personas del alcance. La meta del Excel
      de presupuesto (config.metas) y el resumen del último funnel (fxLast), solo
-     gerente y administrador.
+     el gerente.
 
    Quién cambia qué:
    - En lo que tiene dueño: lo de su alcance, y al crear o traspasar, solo hacia
      personas a las que puede asignar (ejecutivo: a sí mismo; subgerente: a su
-     equipo; gerente y administrador: a cualquiera).
+     equipo; gerente: a cualquiera). Nunca hacia un administrador.
    - Empresas y contactos: cualquier persona los crea. Un ejecutivo no cambia los datos de una
      empresa que creó otra persona (pasa con grandes corporaciones, donde trabajan varios
      ejecutivos): en ella solo agrega contactos, sitios, prospectos y oportunidades. Tampoco
-     cambia contactos que creó otra persona. Subgerente, gerente y administrador editan todo.
+     cambia contactos que creó otra persona. Subgerente y gerente editan todo.
      Trazabilidad: el servidor anota createdBy al crear y updatedBy/updatedAt en cada cambio
      (la pantalla no puede cambiar esos campos), y «cambios» guarda la persona, el valor
      anterior y el nuevo. El responsable de la empresa (ownerId) solo lo cambia quien puede
      asignar a la persona nueva y a la anterior.
-   - Eliminar o fusionar una empresa o un contacto: solo el administrador (y siempre que
-     no tenga historial: ver validarBajas).
-   - Configuración, modo y reemplazo completo de los datos: solo el administrador.
-   - Carga inicial desde Excel: solo el administrador y una vez por persona (cargaInicial).
+   - Funciones reservadas (cuentas, traspaso de cartera, configuración, iniciar y restaurar los
+     datos, carga inicial, eliminar o fusionar empresas y contactos): ver PERM_FUNCIONES.
+     Eliminar exige además que no haya historial (validarBajas), y la carga inicial es una
+     sola vez por persona (cargaInicial).
    - Auditoría de la pantalla: solo se agregan movimientos, firmados por quien guarda.
 
    La pantalla sigue enviando su copia completa (la que ve). permAplicar compara esa
@@ -47,6 +48,23 @@ const PERM_NO_GUARDAR = ['users', 'currentUser'];
 const PERM_DOC_TODOS = ['v', 'mode', 'lastBackup', 'savedAt', 'seq', 'config'];   // claves del documento que ve cualquier rol
 const PERM_MAX_AUDIT = 2000;
 
+/* Quién hace cada función reservada. Para cambiarla de manos basta con esta tabla: la pantalla recibe
+   la lista de cada persona (yo.puede) y muestra lo que corresponde. «cuentas» la tiene además quien
+   lleve la marca «También administra las cuentas». Las funciones que trabajan sobre datos comerciales
+   (todas menos cuentas y traspaso) solo sirven en roles que los ven: no dárselas al administrador. */
+const PERM_FUNCIONES = [
+    'cuentas'  => ['admin'],      // crear, editar, desactivar y reiniciar cuentas; roles, equipos y clave inicial común
+    'traspaso' => ['gerente'],    // pasar la cartera de una persona a otra
+    'config'   => ['gerente'],    // parámetros, metas y listas
+    'datos'    => ['gerente'],    // iniciar el CRM, restaurar un respaldo, empezar de cero
+    'carga'    => ['gerente'],    // carga inicial desde Excel
+    'bajas'    => ['gerente'],    // eliminar, fusionar y recuperar empresas y contactos
+    'avisos'   => ['gerente'],    // aviso cuando se crean o cambian cuentas de gerente
+    'base'     => ['gerente'],    // descargar la base de datos completa (solo pantalla: trae lo que la persona ya ve)
+];
+function permPuede($u, $f) { return in_array($u->role, PERM_FUNCIONES[$f], true) || ($f === 'cuentas' && !empty($u->admin)); }
+function permFunciones($u) { return array_values(array_filter(array_keys(PERM_FUNCIONES), function ($f) use ($u) { return permPuede($u, $f); })); }
+
 class PermRechazo extends Exception {}
 
 function permCopia($x) { return json_decode(json_encode($x, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)); }
@@ -56,7 +74,8 @@ function permTxt($o, $k) { return is_object($o) && isset($o->$k) && is_scalar($o
 /* Contexto de permisos de una persona. $u y $directorio vienen de ctaPublico / ctaDirectorio. */
 function permCtx($u, $directorio) {
     $dir = []; foreach ($directorio as $x) $dir[$x->id] = $x;
-    $todo = $u->admin || in_array($u->role, ['gerente', 'admin'], true);
+    $todo = $u->role === 'gerente';
+    $comercial = $u->role !== 'admin';   // el administrador no ve ni cambia datos comerciales
     $alc = null; $asign = null;
     if (!$todo) {
         if ($u->role === 'subgerente' && $u->equipo !== '') {
@@ -65,12 +84,14 @@ function permCtx($u, $directorio) {
         } else { $alc = [$u->id => 1]; $asign = [$u->id => 1]; }
         $alc[$u->id] = 1; $asign[$u->id] = 1;
     }
-    return (object) ['u' => $u, 'id' => $u->id, 'dir' => $dir, 'todo' => $todo, 'admin' => (bool) $u->admin, 'avisos' => [],
+    if (!$comercial) { $alc = []; $asign = []; }
+    return (object) ['u' => $u, 'id' => $u->id, 'dir' => $dir, 'todo' => $todo, 'comercial' => $comercial, 'puede' => array_fill_keys(permFunciones($u), true), 'avisos' => [],
         'alc' => $alc, 'asign' => $asign, 'sub' => $u->role === 'subgerente' && !$todo];
 }
+function permCtxPuede($ctx, $f) { return isset($ctx->puede[$f]); }
 function permEnAlcance($ctx, $id) { return $ctx->alc === null || ($id !== '' && isset($ctx->alc[$id])); }
 function permAsignable($ctx, $id) {
-    if ($ctx->asign === null) return $id === '' || (isset($ctx->dir[$id]) && $ctx->dir[$id]->activo);
+    if ($ctx->asign === null) return $id === '' || (isset($ctx->dir[$id]) && $ctx->dir[$id]->activo && $ctx->dir[$id]->role !== 'admin');
     return $id !== '' && isset($ctx->asign[$id]);
 }
 
@@ -97,6 +118,7 @@ function permVinculo($x, $idx) {
 }
 // ¿Puede ver este registro? (en lo compartido, siempre)
 function permVe($ctx, $tabla, $x, $idx) {
+    if (!$ctx->comercial) return false;
     if (in_array($tabla, PERM_COMPARTIDAS, true) || in_array($tabla, PERM_PUBLICAS, true)) return true;
     if (!isset(PERM_DUENO[$tabla])) return $ctx->alc === null;
     if ($ctx->alc === null) return true;
@@ -110,13 +132,13 @@ function permVista($full, $ctx, $conUsuarios = true) {
     if (!is_object($full)) return $full;
     $idx = permIndice($full);
     $v = new stdClass();
-    foreach (get_object_vars($full) as $k => $val) {
+    foreach ($ctx->comercial ? get_object_vars($full) : [] as $k => $val) {
         if (in_array($k, PERM_NO_GUARDAR, true)) continue;
         if (isset(PERM_DUENO[$k]) || in_array($k, PERM_COMPARTIDAS, true) || in_array($k, PERM_PUBLICAS, true)) {
             $v->$k = is_array($val) ? array_values(array_filter($val, function ($x) use ($ctx, $k, $idx) { return is_object($x) && permVe($ctx, $k, $x, $idx); })) : $val;
             continue;
         }
-        if ($ctx->alc !== null && !in_array($k, PERM_DOC_TODOS, true)) continue;   // otras claves (fxLast, colecciones nuevas): solo gerente y administrador
+        if ($ctx->alc !== null && !in_array($k, PERM_DOC_TODOS, true)) continue;   // otras claves (fxLast, colecciones nuevas): solo el gerente
         $v->$k = $k === 'config' ? permConfigVista($val, $ctx) : $val;
     }
     $v = permCopia($v);
@@ -137,7 +159,7 @@ function permConfigVista($cfg, $ctx) {
     return $c;
 }
 // Los ajustes (datos/ajustes.json.php) llevan la misma configuración: se filtran igual
-function permAjustesVista($aj, $ctx) { return is_object($aj) ? permConfigVista($aj, $ctx) : $aj; }
+function permAjustesVista($aj, $ctx) { return !$ctx->comercial ? null : (is_object($aj) ? permConfigVista($aj, $ctx) : $aj); }
 
 /* ---------- Escritura ---------- */
 function permNombre($tabla, $x) {
@@ -162,7 +184,7 @@ function permEditaCompartido($ctx, $tabla, $antes, $x) {
     unset($a->sites, $b->sites);
     return json_encode($a) === json_encode($b);
 }
-function permBorraCompartido($ctx, $x) { return $ctx->admin; }
+function permBorraCompartido($ctx, $x) { return permCtxPuede($ctx, 'bajas'); }
 // Actividad que registró otra persona sobre un registro del alcance (oportunidad, prospecto u oferta): el dueño del
 // registro, su subgerente y el gerente pueden actualizarla (resultado, próxima acción, descripción…), pero no cambiar
 // quién la registró ni moverla a otro registro. Las de una empresa quedan solo para el autor y su alcance.
@@ -177,6 +199,7 @@ function permEditaActividad($ctx, $tabla, $antes, $x, $idx) {
    Devuelve los datos completos resultantes. Lo no permitido queda fuera y se anota en $ctx->avisos
    (la pantalla recibe esos avisos y vuelve a cargar su vista). Lanza PermRechazo si los datos vienen mal formados. */
 function permAplicar($full, $nuevo, $ctx) {
+    if (!$ctx->comercial) throw new PermRechazo('La cuenta de administrador solo lleva las cuentas: no guarda datos comerciales.');
     if (!is_object($nuevo)) throw new PermRechazo('Los datos enviados no tienen el formato del CRM.');
     $ctx->avisos = [];
     $full = is_object($full) ? permCopia($full) : new stdClass();
@@ -200,7 +223,7 @@ function permAplicar($full, $nuevo, $ctx) {
         // Claves del documento
         if ($k === 'cargaInicial') { $c = permCargas($antes, $tiene ? $nuevo->$k : null, $ctx); if ($c !== null) $out->$k = $c; continue; }
         if ($k === 'seq') { $out->seq = permSeq($antes, $tiene ? $nuevo->seq : null); continue; }
-        if ($ctx->admin) { if ($tiene) $out->$k = $nuevo->$k; continue; }                                        // administrador: lo que envía
+        if (permCtxPuede($ctx, 'config')) { if ($tiene) $out->$k = $nuevo->$k; continue; }                       // quien lleva la configuración: lo que envía
         if (in_array($k, ['savedAt', 'lastBackup'], true)) { if ($tiene) $out->$k = $nuevo->$k; elseif ($antes !== null) $out->$k = $antes; continue; }
         if ($k === 'v') { $out->v = max((int) $antes, $tiene ? (int) $nuevo->v : 0); continue; }
         if ($ctx->alc === null && !in_array($k, ['config', 'mode'], true)) { if ($tiene) $out->$k = $nuevo->$k; continue; }   // gerente: p. ej. fxLast al importar el funnel
@@ -262,8 +285,8 @@ function permFusionarLista($tabla, $full, $previo, $nuevo, $ctx, $idx) {
             continue;
         }
         if ($tabla === 'audit') { $x->userId = $ctx->id; }
-        elseif (in_array($tabla, PERM_PUBLICAS, true)) { if (!$ctx->admin) continue; }
-        elseif ($compartida) { foreach (PERM_TRAZA as $c) unset($x->$c); $x->createdBy = $ctx->admin && $tabla === 'companies' && isset($ctx->dir[permTxt($x, 'carga')]) ? $x->carga : $ctx->id; }   // carga inicial: la empresa queda como creada por esa persona
+        elseif (in_array($tabla, PERM_PUBLICAS, true)) { if (!permCtxPuede($ctx, 'bajas')) continue; }
+        elseif ($compartida) { foreach (PERM_TRAZA as $c) unset($x->$c); $x->createdBy = permCtxPuede($ctx, 'carga') && $tabla === 'companies' && isset($ctx->dir[permTxt($x, 'carga')]) ? $x->carga : $ctx->id; }   // carga inicial: la empresa queda como creada por esa persona
         elseif (!permAsignable($ctx, permDueno($tabla, $x, $idx)) && !($ctx->alc === null && permDueno($tabla, $x, $idx) === '')) { permNo($ctx, 'crear', $tabla, $x); continue; }
         if ($tabla === 'opps') {
             permNormalizaOpp(null, $x);
@@ -352,9 +375,9 @@ function permOppIncompleta($antes, $x, $ctx = null) {
     if ($px && json_encode($px) !== json_encode($ax) && ($m = permXInvalida($px)) !== '') return $m;
     if ($px && $st === 'perdida' && !in_array(permTxt($x, 'cierre'), PERM_CIERRES, true)) return 'para cerrarla sin venta indica si fue «No adjudicado» o «Desierto».';
     if ($px && $st === 'abierta' && $et === 'adjudicada') return 'para pasar a Booking faltan sus datos.';
-    // Carga inicial: solo el administrador y una vez por persona. Entra como viene en el Excel; lo que falte queda en «Faltan datos».
+    // Carga inicial: solo quien tiene la función «carga» y una vez por persona. Entra como viene en el Excel; lo que falte queda en «Faltan datos».
     if ($antes === null && permTxt($x, 'carga') !== '') {
-        if (!$ctx || !$ctx->admin) return 'la carga inicial la hace el administrador.';
+        if (!$ctx || !permCtxPuede($ctx, 'carga')) return 'la carga inicial la hace el gerente.';
         if (isset($ctx->cargados[permTxt($x, 'ownerId')])) return 'a esa persona ya se le hizo la carga inicial.';
         if ($st === 'ganada' && $et !== 'adjudicada') return 'una oportunidad ganada va en Booking.';
         return '';
@@ -394,15 +417,16 @@ function permReglasOpp($full, $nuevo, $ctx) {
     $ctx->codProy = [];
     foreach (permLista($full, 'opps') as $o) if (is_object($o) && ($c = permCodProy(permX($o))) !== '') $ctx->codProy[$c] = permTxt($o, 'id');
 }
-// Registro de cargas iniciales: solo lo agrega el administrador y lo hecho no se cambia ni se borra
+// Registro de cargas iniciales: solo lo agrega quien puede hacerlas y lo hecho no se cambia ni se borra
 function permCargas($antes, $nuevo, $ctx) {
     $o = is_object($antes) ? permCopia($antes) : new stdClass();
-    if ($ctx->admin && is_object($nuevo)) foreach (get_object_vars($nuevo) as $id => $v) if (!isset($o->$id) && isset($ctx->dir[$id]) && is_object($v)) { $v->by = $ctx->id; $o->$id = $v; }
+    if (permCtxPuede($ctx, 'carga') && is_object($nuevo)) foreach (get_object_vars($nuevo) as $id => $v) if (!isset($o->$id) && isset($ctx->dir[$id]) && is_object($v)) { $v->by = $ctx->id; $o->$id = $v; }
     return get_object_vars($o) ? $o : null;
 }
 
 // ¿Puede ver el historial de este registro (vigente o eliminado)? $datos = sus últimos datos
 function permVeRegistro($ctx, $full, $tabla, $datos) {
+    if (!$ctx->comercial) return false;
     if ($ctx->alc === null) return true;
     if (!is_object($datos)) return false;
     if ($tabla === 'doc' || $tabla === 'audit') return false;
@@ -410,8 +434,9 @@ function permVeRegistro($ctx, $full, $tabla, $datos) {
 }
 // ¿Puede recuperar este registro eliminado?
 function permRecupera($ctx, $full, $tabla, $datos) {
-    if ($ctx->admin) return true;
+    if (!$ctx->comercial) return false;
+    if (permCtxPuede($ctx, 'bajas') && $ctx->alc === null) return true;
     if (!is_object($datos) || !isset(PERM_TABLAS[$tabla])) return false;
-    if (in_array($tabla, PERM_COMPARTIDAS, true)) return false;   // empresas y contactos: solo el administrador
+    if (in_array($tabla, PERM_COMPARTIDAS, true)) return permCtxPuede($ctx, 'bajas');
     return permEnAlcance($ctx, permDueno($tabla, $datos, permIndice($full)));
 }

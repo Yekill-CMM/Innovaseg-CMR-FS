@@ -15,8 +15,8 @@ foreach (['index.html', 'api.php', 'almacen.php', 'cuentas.php', 'permisos.php',
 require "$APP/cuentas.php"; require __DIR__ . '/sesion-prueba.php';
 copy(dirname($APP) . '/local/router.php', "$T/local/router.php");
 $CLAVE_AG = str_repeat('a', 24);
-$config = function ($extra = '') use ($T, $CLAVE_AG) { file_put_contents("$T/app/config.php", "<?php define('CRM_CLAVE_AGENTE', '$CLAVE_AG'); define('CRM_AGENTE_USUARIO', 'admin.prueba'); $extra"); };
-$CTA = pruebaCuentas("$T/app/datos", [['u1', 'admin.prueba', 'Admin Prueba', 'admin', '', true]]);
+$config = function ($extra = '') use ($T, $CLAVE_AG) { file_put_contents("$T/app/config.php", "<?php define('CRM_CLAVE_AGENTE', '$CLAVE_AG'); define('CRM_AGENTE_USUARIO', 'gerente.prueba'); $extra"); };
+$CTA = pruebaCuentas("$T/app/datos", [['u1', 'gerente.prueba', 'Gerente Prueba', 'gerente', '', false]]);
 $config();
 
 // Datos iniciales en el JSON de siempre
@@ -35,7 +35,7 @@ $canon = function ($d) { $a = json_decode(json_encode($d, JSON_UNESCAPED_UNICODE
 // Servidor
 $port = pruebaServidor($T);
 $http = pruebaHttp($port);
-$SES = pruebaEntrar($http, 'admin.prueba');
+$SES = pruebaEntrar($http, 'gerente.prueba');
 // Con $clave, la petición va con la clave del agente y sin sesión
 $req = function ($m, $q, $body = null, $clave = null) use ($http, &$SES) {
     $r = $clave ? $http($m, $q, $body, '', ['X-CRM-Clave: ' . $clave]) : $http($m, $q, $body, $SES);

@@ -49,19 +49,20 @@ function abrir() {
 
   console.log('2. Permisos: lo que recibe cada cuenta de la demo');
   const V = JSON.parse(execFileSync('php', [path.join(__dirname, 'vistas-demo.php'), path.join(__dirname, '../app')], { encoding: 'utf8' }));
-  const EQ = { g1: '*', ad: '*', sN: 'Norte', sS: 'Sur' };
+  const EQ = { g1: '*', sN: 'Norte', sS: 'Sur' };
   const users = V.g1.users; const nombre = id => (users.find(u => u.id === id) || {}).name;
-  const alcance = id => { const u = users.find(x => x.id === id); if (EQ[id] === '*') return users.map(x => x.id); if (u.role === 'subgerente') return users.filter(x => x.equipo === u.equipo).map(x => x.id); return [id]; };
+  const alcance = id => { if (id === 'ad') return []; const u = users.find(x => x.id === id); if (EQ[id] === '*') return users.map(x => x.id); if (u.role === 'subgerente') return users.filter(x => x.equipo === u.equipo).map(x => x.id); return [id]; };
   const B = abrir();
   const como = (id, alc) => B.E(`S=${JSON.stringify(V[id].data)};S.users=${JSON.stringify(V[id].users)};S.currentUser='${id}';UI.alcance=${JSON.stringify(alc || '')};S.mode='real';`);
   let mal = [];
+  ok(!V.ad.data.opps && !V.ad.data.companies, 'al administrador no le llega ninguna oportunidad ni empresa'); delete V.ad;
   for (const id of Object.keys(V)) {
     como(id);
     const gen = new Set(B.E(`plFilas().map(r=>r[1])`)); const perm = new Set(alcance(id).map(nombre));
     const esperado = V.g1.data.opps.filter(o => alcance(id).includes(o.ownerId) && o.status !== 'postergada' && !['identificada', 'calificada', 'levantamiento'].includes(o.stage)).length;
     if ([...gen].some(g => !perm.has(g)) || B.E(`plFilas().length`) !== esperado) mal.push(id);
   }
-  ok(!mal.length, 'el funnel exportado de cada una de las 12 cuentas trae exactamente las oportunidades de su alcance' + (mal.length ? ' (fallan: ' + mal.join(', ') + ')' : ''));
+  ok(!mal.length, 'el funnel exportado de cada una de las 11 cuentas comerciales trae exactamente las oportunidades de su alcance' + (mal.length ? ' (fallan: ' + mal.join(', ') + ')' : ''));
   como('eN1');
   ok(B.E(`JSON.stringify([...new Set(plFilas().map(r=>r[1]))])`) === '["Paula Cifuentes"]' && B.E(`alcanceOpts().length`) === 0, 'una ejecutiva exporta solo lo suyo y no tiene selector de alcance');
   como('eN1', 'u:eN2');
@@ -85,7 +86,7 @@ function abrir() {
 
   console.log('2b. Base de datos completa para la gerencia');
   const conBoton = Object.keys(V).filter(id => { como(id); B.E(`location.hash='reportes';UI.repTab='opps';render()`); return !!B.w.document.querySelector('[data-action=dlBase]'); }).sort();
-  ok(conBoton.join() === 'ad,g1', 'el botón aparece solo al gerente y al administrador: ' + conBoton.join(', '));
+  ok(conBoton.join() === 'g1', 'el botón aparece solo al gerente: ' + conBoton.join(', '));
   B.E(`window.__baja=null;fileSave=async(n,b)=>{window.__baja={n,b};return 'ok'}`);
   for (const id of ['sN', 'eN1']) { como(id); await B.E('dlBase()'); }
   ok(B.E('window.__baja===null'), 'forzarla desde otra cuenta no descarga nada');

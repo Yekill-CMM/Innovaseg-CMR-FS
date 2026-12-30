@@ -20,10 +20,12 @@ Requisitos: Linux con PHP 8 (php-fpm o Apache con mod_php), extensión SQLite
    - Muestra una clave temporal. Al entrar al CRM con ella se pide elegir una
      clave propia y activar el segundo factor (aplicación de autenticación).
 
-3. INICIAR LOS DATOS Y CREAR LAS CUENTAS
-   - El administrador entra y, en Configuración, usa «Empezar con mis datos» o
+3. CREAR LAS CUENTAS E INICIAR LOS DATOS
+   - El administrador solo lleva las cuentas: no ve datos comerciales. Crea
+     primero la del gerente.
+   - El gerente entra y, en Configuración, usa «Empezar con mis datos» o
      «Restaurar respaldo».
-   - En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario,
+   - En Usuarios y equipos el administrador crea las cuentas: nombre, usuario,
      rol (gerente, subgerente, ejecutivo o administrador) y equipo (subgerencia).
      Cada cuenta nueva recibe una clave temporal que se entrega a la persona.
    - Para que todas partan con la misma, fíjala en «Clave inicial común», en esa

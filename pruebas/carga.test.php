@@ -14,20 +14,23 @@ $guardar = function ($quien, $full, $f) use ($ctx) { $c = $ctx($quien); $v = per
 
 echo "1. Carga inicial\n";
 $full = $j->antes; $carga = function ($v) use ($j) { foreach (['companies', 'opps', 'activities', 'config', 'cargaInicial', 'audit'] as $k) $v->$k = permCopia($j->despues->$k); };
-[$n, $av] = $guardar('ad', $full, $carga);
-$ok(count($n->opps) === 4 && count($n->activities) === 2 && !$av && isset($n->cargaInicial->eN1), 'el administrador la hace y entran las 4 oportunidades y 2 reuniones' . ($av ? ': ' . $av[0] : ''));
-$ok($n->cargaInicial->eN1->by === 'ad' && count(array_filter($n->opps, function ($o) { return $o->ownerId === 'eN1' && preg_match('/^OP-\d{6}-\d{2}$/', $o->code) && $o->x->code !== ''; })) === 4, 'queda quién la hizo; cada una con código OP e ID del Excel');
+[$n, $av] = $guardar('g1', $full, $carga);
+$ok(count($n->opps) === 4 && count($n->activities) === 2 && !$av && isset($n->cargaInicial->eN1), 'el gerente la hace y entran las 4 oportunidades y 2 reuniones' . ($av ? ': ' . $av[0] : ''));
+$ok($n->cargaInicial->eN1->by === 'g1' && count(array_filter($n->opps, function ($o) { return $o->ownerId === 'eN1' && preg_match('/^OP-\d{6}-\d{2}$/', $o->code) && $o->x->code !== ''; })) === 4, 'queda quién la hizo; cada una con código OP e ID del Excel');
 $nuevas = array_values(array_filter($n->companies, function ($c) { return isset($c->carga); }));
 $ok($nuevas && !array_filter($nuevas, function ($c) { return $c->createdBy !== 'eN1'; }) && $por($n->companies, 'cM')->createdBy === 'eN2', 'las empresas nuevas quedan como creadas por esa persona, para que pueda editarlas');
-foreach (['eN1', 'sN', 'g1'] as $q) { [$m, $av] = $guardar($q, $full, $carga); $ok(count(permLista($m, 'opps')) === 0 && !isset($m->cargaInicial) && $av, "$q no puede hacerla, aunque la mande directo al servidor"); }
-[$m, $av] = $guardar('ad', $n, function ($v) { $o = permCopia($v->opps[0]); $o->id = 'otra'; $v->opps[] = $o; });
+foreach (['eN1', 'sN'] as $q) { [$m, $av] = $guardar($q, $full, $carga); $ok(count(permLista($m, 'opps')) === 0 && !isset($m->cargaInicial) && $av, "$q no puede hacerla, aunque la mande directo al servidor"); }
+[$m, $av] = $guardar('g1', $n, function ($v) { $o = permCopia($v->opps[0]); $o->id = 'otra'; $v->opps[] = $o; });
 $ok(count($m->opps) === 4 && $av && strpos($av[0], 'ya se le hizo') !== false, 'una segunda carga a la misma persona no entra: «' . ($av[0] ?? '') . '»');
-[$m] = $guardar('ad', $n, function ($v) { unset($v->cargaInicial); });
-[$m2] = $guardar('ad', $n, function ($v) { $v->cargaInicial->eN1->at = '2020-01-01'; });
+[$m] = $guardar('g1', $n, function ($v) { unset($v->cargaInicial); });
+[$m2] = $guardar('g1', $n, function ($v) { $v->cargaInicial->eN1->at = '2020-01-01'; });
 $ok(isset($m->cargaInicial->eN1) && $m2->cargaInicial->eN1->at === $n->cargaInicial->eN1->at, 'el registro de la carga no se borra ni se cambia');
 $ve = permVista($n, $ctx('eN1')); $v2 = permVista($n, $ctx('eN2'));
 $ok(count($ve->opps) === 4 && !isset($ve->cargaInicial) && count($v2->opps) === 0 && count($v2->activities) === 0, 'Paula ve lo suyo; otro ejecutivo no recibe nada de esa carga');
 $ok(count(permVista($n, $ctx('sN'))->opps) === 4 && count(permVista($n, $ctx('sS'))->opps) === 0 && count(permVista($n, $ctx('g1'))->opps) === 4, 'su subgerente y el gerente la ven; la otra subgerencia no');
+
+$err = ''; try { permAplicar($full, permCopia($j->despues), $ctx('ad')); } catch (PermRechazo $e) { $err = $e->getMessage(); }
+$ok($err !== '', 'el administrador tampoco: no guarda datos comerciales');
 
 echo "2. Campos de la planilla\n";
 $id = $n->opps[0]->id;   // CM-001, en Pipeline
@@ -57,7 +60,7 @@ $ok($o->status === 'ganada' && $o->prob === 100 && $o->x->etapa === 'Booking', '
 $sale = function ($o) { $o->status = 'abierta'; $o->stage = 'negociacion'; };
 [$o] = $camb('eN1', $sale, $b); $ok($o->status === 'abierta' && $o->x->etapa === 'Forecast', 'un Booking sin facturas puede volver atrás');
 $b2 = permCopia($b); $b2->invoices = [(object) ['id' => 'f1', 'oppId' => $id, 'status' => 'Pagada', 'net' => 1]];
-[$o, $av] = $camb('ad', $sale, $b2); $ok($o->status === 'ganada' && $av && strpos($av[0], 'facturas') !== false, 'con una factura pagada no, ni para el administrador');
+[$o, $av] = $camb('g1', $sale, $b2); $ok($o->status === 'ganada' && $av && strpos($av[0], 'facturas') !== false, 'con una factura pagada no, ni para el gerente');
 [$o] = $camb('eN1', function ($o, $v) use ($sale) { $v->invoices[0]->status = 'Anulada'; $sale($o); }, $b2); $ok($o->status === 'abierta', 'si se anula la factura, sí');
 $cierra = function ($c) { return function ($o) use ($c) { $o->status = 'perdida'; $o->lossReason = 'Precio'; $o->lossComment = 'Otro proveedor cobró menos'; if ($c) $o->cierre = $c; }; };
 [$o, $av] = $camb('eN1', $cierra('')); $ok($o->status === 'abierta' && $av, 'para cerrarla hay que decir si fue No adjudicado o Desierto');

@@ -7,7 +7,7 @@
    - POST ?accion=salir          cierra la sesión
    - GET  ?accion=sesion         quién es la persona de la sesión
    - POST ?accion=cambiar-clave  {actual, nueva}
-   - GET/POST ?accion=usuarios   administración de cuentas y traspaso de cartera (solo administrador)
+   - GET/POST ?accion=usuarios   administración de cuentas (administrador) y traspaso de cartera (gerente): ver PERM_FUNCIONES
    Datos (siempre con los permisos de la persona: permisos.php):
    - GET  ?accion=leer           lo que la persona puede ver {rev, savedAt, data, yo, usuarios}
    - GET  ?accion=rev            solo la revisión actual {rev, savedAt}
@@ -22,10 +22,13 @@
                                  compara con lo que la persona veía y cada alta, cambio y baja se revisa antes
                                  de aplicarla. Si baseRev no coincide con la revisión del servidor responde 409
                                  con la vista actual y no escribe nada. Responde {rev, data} (y {avisos}).
-   - POST ?accion=ajustes        guarda {ajustes} (parámetros de configuración; solo administrador)
+   - POST ?accion=ajustes        guarda {ajustes} (parámetros de configuración; solo gerente)
+   - POST ?accion=avisos-vistos  el gerente marca como leídos los avisos sobre cuentas de gerente
    - GET  ?accion=historial | eliminados, POST ?accion=restaurar: dentro del alcance de la persona
    - GET  ?accion=agente, POST ?accion=agente-escribir: para un programa con la clave del agente
      (CRM_CLAVE_AGENTE), que actúa con los permisos de la cuenta CRM_AGENTE_USUARIO.
+   La cuenta de administrador solo usa sesion, cambiar-clave, usuarios y salir: ningún dato comercial sale hacia ella
+   (leer le responde quién es, con data en null) ni se guarda desde ella.
    Toda petición de la pantalla trae la cabecera X-CRM: 1 y la cookie de sesión (HttpOnly, SameSite=Strict).
    Los datos se guardan en la base SQLite datos/crm.db, con la copia JSON de siempre en
    datos/crm.json.php y respaldos en datos/historial. Las cuentas van en datos/cuentas.db. Los
@@ -1074,6 +1077,7 @@ if ($esAgente) {
 }
 $YO = ctaPublico($fila);
 $CTX = permCtx($YO, ctaDirectorio($CTA));
+$YO->puede = permFunciones($YO);   // la pantalla muestra solo las funciones de esta persona
 $USUARIO_ACTUAL = $YO->id;   // queda en «cambios» junto con cada alta, cambio y baja
 
 if ($accion === 'sesion') responder(200, ['usuario' => $YO]);
@@ -1091,12 +1095,13 @@ if ($accion === 'cambiar-clave') {
     responder(200, ['ok' => true]);
 }
 
-/* ---------- Administración de cuentas (solo administrador) ----------
+/* ---------- Administración de cuentas (función «cuentas»; traspasar, función «traspaso») ----------
    GET  ?accion=usuarios → cuentas con su estado
    POST ?accion=usuarios {op: crear | editar | clave | clave-inicial | segundo-factor | traspasar, …} */
 if ($accion === 'usuarios') {
-    if (!$CTX->admin) responder(403, ['error' => 'Solo el administrador administra las cuentas.']);
+    $soloCuentas = function () use ($CTX) { if (!permCtxPuede($CTX, 'cuentas')) responder(403, ['error' => 'Solo el administrador administra las cuentas.']); };
     if ($metodo === 'GET') {
+        $soloCuentas();
         $out = [];
         foreach ($CTA->query('SELECT * FROM usuarios ORDER BY activo DESC, nombre') as $r) {
             $p = ctaPublico($r);
@@ -1109,6 +1114,8 @@ if ($accion === 'usuarios') {
     if ($metodo !== 'POST') responder(405, ['error' => 'Método no permitido.']);
     $in = json_decode(cuerpoPeticion());
     $op = is_object($in) && isset($in->op) ? (string) $in->op : '';
+    if ($op !== 'traspasar') $soloCuentas();
+    elseif (!permCtxPuede($CTX, 'traspaso')) responder(403, ['error' => 'La cartera la traspasa el gerente.']);
     $id = is_object($in) && isset($in->id) ? (string) $in->id : '';
     if ($op === 'crear') {
         [$e, $nid, $temp] = ctaCrear($CTA, $in, $YO->id, null, true);
@@ -1141,7 +1148,7 @@ if ($accion === 'usuarios') {
         // Las actividades y las tareas cerradas siguen con quien las hizo (el historial conserva quién hizo cada cosa).
         $de = is_object($in) && isset($in->de) ? (string) $in->de : ''; $a = is_object($in) && isset($in->a) ? (string) $in->a : '';
         $fa = ctaFila($CTA, $a);
-        if ($de === '' || !ctaFila($CTA, $de) || !$fa || !(int) $fa['activo'] || $de === $a) responder(400, ['error' => 'Elige a la persona que entrega y a una persona activa distinta que recibe.']);
+        if ($de === '' || !ctaFila($CTA, $de) || !$fa || !(int) $fa['activo'] || $fa['rol'] === 'admin' || $de === $a) responder(400, ['error' => 'Elige a la persona que entrega y a una persona activa distinta que recibe.']);
         $PDO = almAbrir($DIR_DATOS, $ARCHIVO, $CABECERA);
         $lock = fopen($DIR_DATOS . '/.lock', 'c');
         if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
@@ -1163,6 +1170,24 @@ if ($accion === 'usuarios') {
         responder(200, ['ok' => true, 'traspasados' => (object) $n, 'rev' => $n ? $nrev : null]);
     }
     responder(400, ['error' => 'Operación no reconocida.']);
+}
+
+/* ---------- El administrador llega hasta aquí ----------
+   Todo lo que sigue lee o escribe datos comerciales. */
+if (!$CTX->comercial) {
+    if ($metodo === 'GET' && !$esAgente && in_array($accion, ['leer', 'rev'], true)) responder(200, ['rev' => 0, 'savedAt' => 0, 'data' => null, 'yo' => $YO, 'usuarios' => []]);
+    responder(403, ['error' => 'La cuenta de administrador solo lleva las cuentas: no ve ni cambia datos comerciales.']);
+}
+
+/* ---------- Avisos sobre cuentas de gerente (función «avisos») ----------
+   Llegan en leer y en rev como avisosCuentas. POST ?accion=avisos-vistos {hasta} los marca como leídos para esta persona. */
+$AVISOS = !$esAgente && permCtxPuede($CTX, 'avisos') ? ctaAvisosPendientes($CTA, $YO->id) : [];
+if ($accion === 'avisos-vistos') {
+    if ($metodo !== 'POST') responder(405, ['error' => 'Usa POST.']);
+    if (!permCtxPuede($CTX, 'avisos')) responder(403, ['error' => 'Estos avisos son del gerente.']);
+    $in = json_decode(cuerpoPeticion());
+    ctaAvisosVistos($CTA, $YO->id, is_object($in) && isset($in->hasta) ? (int) $in->hasta : 0);
+    responder(200, ['ok' => true, 'avisosCuentas' => ctaAvisosPendientes($CTA, $YO->id)]);
 }
 
 /* ---------- Chat con Joan ----------
@@ -1209,7 +1234,7 @@ if ($metodo === 'GET') {
         responder(200, ['almacen' => 'sqlite', 'eliminados' => almEliminados($PDO, 100, function ($t, $d) use ($full) { global $CTX; return permRecupera($CTX, $full, $t, $d); })]);
     }
     if ($accion === 'rev') {   // liviano: sin leer todos los datos
-        responder(200, ['rev' => $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX), 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
+        responder(200, ['rev' => $PDO ? (int) almMeta($PDO, 'rev') : (int) leerDatos($ARCHIVO, $CABECERA)->rev, 'savedAt' => $PDO ? almMeta($PDO, 'savedAt') : null, 'ajustes' => permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX), 'avisosCuentas' => $AVISOS, 'almacen' => $esAgente ? null : almEstado($PDO, $DIR_DATOS)]);
     }
     $actual = leerActual();
     $ajustes = permAjustesVista(leerAjustes($AJUSTES, $CABECERA), $CTX);
@@ -1222,6 +1247,7 @@ if ($metodo === 'GET') {
     $v->ajustes = $ajustes;
     $v->almacen = almEstado($PDO, $DIR_DATOS);
     $v->yo = $YO;
+    $v->avisosCuentas = $AVISOS;
     $v->usuarios = permVista((object) [], $CTX)->users;
     responder(200, $v);
 }
@@ -1268,9 +1294,9 @@ if ($metodo === 'POST') {
         responder(200, ['ok' => true, 'rev' => $nrev]);
     }
 
-    // Parámetros de configuración: archivo propio, sin control de revisión. Solo el administrador.
+    // Parámetros de configuración: archivo propio, sin control de revisión. Solo quien lleva la configuración.
     if ($accion === 'ajustes') {
-        if (!$CTX->admin) responder(403, ['error' => 'Solo el administrador cambia la configuración.']);
+        if (!permCtxPuede($CTX, 'config')) responder(403, ['error' => 'Solo el gerente cambia la configuración.']);
         if (!is_object($cuerpo) || !isset($cuerpo->ajustes) || !is_object($cuerpo->ajustes)) {
             responder(400, ['error' => 'Los ajustes enviados no tienen el formato esperado.']);
         }
@@ -1290,7 +1316,7 @@ if ($metodo === 'POST') {
         $lock = fopen($DIR_DATOS . '/.lock', 'c');
         if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
         $actual = leerActual();
-        if ($actual->data === null) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos: el administrador debe iniciarlo.', 'rev' => (int) $actual->rev, 'data' => null]); }
+        if ($actual->data === null) { flock($lock, LOCK_UN); responder(409, ['error' => 'El CRM aún no tiene datos: el gerente debe iniciarlo.', 'rev' => (int) $actual->rev, 'data' => null]); }
         $base = isset($cuerpo->baseRev) ? (int) $cuerpo->baseRev : -1;
         try {
             list($vMezcla, $conflictos, $tocados) = guardMezclar(permVista($actual->data, $CTX, false), $cuerpo->cambios, $CTX);
@@ -1323,13 +1349,13 @@ if ($metodo === 'POST') {
         responder(400, ['error' => 'Los datos enviados no tienen el formato del CRM.']);
     }
     $reemplazo = isset($cuerpo->reemplazo) && $cuerpo->reemplazo === true;
-    if ($reemplazo && !$CTX->admin) responder(403, ['error' => 'Solo el administrador puede reemplazar todos los datos (restaurar un respaldo o empezar de cero).']);
+    if ($reemplazo && !permCtxPuede($CTX, 'datos')) responder(403, ['error' => 'Solo el gerente puede reemplazar todos los datos (restaurar un respaldo o empezar de cero).']);
 
     $lock = fopen($DIR_DATOS . '/.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX)) responder(500, ['error' => 'No se pudo bloquear el archivo de datos.']);
 
     $actual = leerActual();
-    if ($actual->data === null && !$CTX->admin) { flock($lock, LOCK_UN); responder(403, ['error' => 'El CRM aún no tiene datos: el administrador debe iniciarlo.']); }
+    if ($actual->data === null && !permCtxPuede($CTX, 'datos')) { flock($lock, LOCK_UN); responder(403, ['error' => 'El CRM aún no tiene datos: el gerente debe iniciarlo.']); }
     $base = isset($cuerpo->baseRev) ? (int) $cuerpo->baseRev : -1;
     if ($actual->data !== null && $base !== (int) $actual->rev) {
         flock($lock, LOCK_UN);

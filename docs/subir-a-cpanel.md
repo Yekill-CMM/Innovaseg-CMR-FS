@@ -113,8 +113,10 @@ directorios mientras tanto, y quita la protección al terminar.
 ------------------
 1. El CRM parte con una base nueva y vacía: sin empresas, contactos, prospectos
    ni oportunidades, y nunca muestra datos de ejemplo.
-2. Para traer una cartera existente: Configuración > «Restaurar respaldo».
-3. En Configuración > Usuarios y equipos crea las cuentas: nombre, usuario, rol
+2. El administrador solo lleva las cuentas y no ve datos comerciales. Crea
+   primero la cuenta del gerente: con ella se hace la carga inicial y, para
+   traer una cartera existente, Configuración > «Restaurar respaldo».
+3. En Usuarios y equipos crea las demás cuentas: nombre, usuario, rol
    y subgerencia. Cada una parte con la clave inicial común y la persona la
    cambia en su primer ingreso. Ahí mismo, «Clave inicial común» la cambia o la
    quita; sin ella, cada cuenta nueva recibe una clave temporal distinta.

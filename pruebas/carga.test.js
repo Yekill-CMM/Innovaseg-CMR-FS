@@ -1,4 +1,4 @@
-// Carga inicial desde el Excel de Oportunidades 2027: una sola vez por persona y solo el administrador. El Excel de esta
+// Carga inicial desde el Excel de Oportunidades 2027: una sola vez por persona y solo el gerente. El Excel de esta
 // prueba se arma aquí, con la estructura del real y datos inventados. Deja en /tmp lo que se guardaría, para carga.test.php.
 // Uso: node carga.test.js ../app/index.html
 const fs = require('fs'), path = require('path');
@@ -26,17 +26,17 @@ E(`window.__toasts=[];toast=m=>window.__toasts.push(m);
   {code:'CM-003',nombre:'MINERA DOS',vertical:'Minería',etapa:'Booking',creada:'2026-08-01',cambioEtapa:'2026-11-10',mesCierre:'2026-11-01',mesImpl:'2027-01-01',seMonitoreo:3000000,adjMensual:2900000,mgeAdj:0.2,duracion:24},
   {code:'CM-004',nombre:'MINERA DOS (RONDAS)',vertical:'Minería',etapa:'Desierto',creada:'2026-08-01',cambioEtapa:'2026-09-10',sf:5000000,motivoPerdida:''}];
  window.__reus=[{rid:'R-001',fecha:'2026-11-05',cliente:'SOLAR UNO',modalidad:'Virtual',motivo:'Negociación',conQuien:'Ana Pérez',temas:'Alcance',acuerdos:'Enviar oferta',oppCode:'CM-001'},{rid:'R-002',fecha:'2026-11-06',cliente:'CLIENTE TRES',modalidad:'Presencial',temas:'Presentación',sitio:' '}];
- S=cleanSeed();S.mode='real';S.config.auto.on=0;S.users=[{id:'ad',name:'Admin Sistema',role:'admin',admin:true,equipo:''},{id:'eN1',name:'Paula Cifuentes',role:'ejecutivo',equipo:'Norte'},{id:'eN2',name:'Tomás Vergara',role:'ejecutivo',equipo:'Norte'}];S.currentUser='ad';
+ S=cleanSeed();S.mode='real';S.config.auto.on=0;S.users=[{id:'g1',name:'Marcela Ibarra',role:'gerente',equipo:''},{id:'eN1',name:'Paula Cifuentes',role:'ejecutivo',equipo:'Norte'},{id:'eN2',name:'Tomás Vergara',role:'ejecutivo',equipo:'Norte'}];S.currentUser='g1';
  S.companies=[{id:'cM',legalName:'Minera Dos S.A.',tradeName:'Minera Dos',industry:'Minería',sites:[],createdBy:'eN2'}];location.hash='config';render();`);
 const subir = (gen, o, r, x) => E(`cargaImportar(__libro(${JSON.stringify(gen)},${o || '__opps'},${r || '__reus'},${JSON.stringify(x || '')}))`);
 const enviar = () => modal().querySelector('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
 
 (async () => {
   console.log('1. Quién y qué se puede cargar');
-  ok(!!doc.querySelector('[data-sec="carga"] input[data-carga]') && /una vez/.test(doc.querySelector('[data-sec="carga"]').textContent), 'Configuración muestra la carga inicial al administrador');
+  ok(!!doc.querySelector('[data-sec="carga"] input[data-carga]') && /una vez/.test(doc.querySelector('[data-sec="carga"]').textContent), 'Configuración muestra la carga inicial al gerente');
   E(`S.currentUser='eN1';render()`); await subir('Paula Cifuentes');
-  ok(!doc.querySelector('[data-carga]') && /administrador/.test(toast()) && !modal().textContent, 'un ejecutivo no la ve ni puede forzarla');
-  E(`S.currentUser='ad';S.mode='demo';render()`); await subir('Paula Cifuentes');
+  ok(!doc.querySelector('[data-carga]') && /gerente/.test(toast()) && !modal().textContent, 'un ejecutivo no la ve ni puede forzarla');
+  E(`S.currentUser='g1';S.mode='demo';render()`); await subir('Paula Cifuentes');
   ok(/datos de ejemplo/.test(toast()) && !modal().textContent, 'no se carga sobre los datos de ejemplo'); E(`S.mode='real'`);
   await subir('Paula Cifuentes', '', '', 'Otra cosa');
   ok(/no calzan los encabezados/.test(toast()) && !modal().textContent, 'si cambiaron los encabezados, avisa cuáles: «' + toast().slice(0, 90) + '…»');
