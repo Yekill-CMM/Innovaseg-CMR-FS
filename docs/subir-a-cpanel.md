@@ -97,8 +97,8 @@ prueba. La primera persona que entra crea al administrador:
 3. El CRM crea la cuenta, te pide elegir una clave propia (al menos 10
    caracteres, con letras y números) y luego activar el segundo factor con
    una aplicación de autenticación (Google Authenticator, Microsoft
-   Authenticator o similar). Escanea o copia la clave que muestra y escribe el
-   código de 6 dígitos.
+   Authenticator o similar). Escanea el código QR (o escribe a mano la
+   clave que sale debajo) y luego ingresa el código de 6 dígitos.
 4. Listo. Desde que existe esa cuenta, el primer acceso queda cerrado: nadie más
    puede crear un administrador así. Queda anotado en
    crm-fs-privado/app/datos/instalacion.log.
