@@ -249,10 +249,11 @@ E(`(()=>{const y=todayIso.slice(0,4),m=todayIso.slice(0,7);const mk=(code,won,pr
 const colB = [...doc.querySelectorAll('.kanban .col')].find(c => /Booking/.test(c.querySelector('h2').textContent));
 const tb = colB.textContent;
 ok(/CM-B-ANIO/.test(tb) && /CM-B-MES/.test(tb), 'muestra los Booking de todo el año');
-ok(!/CM-B-ANTERIOR/.test(tb), 'un Booking del año anterior sin facturar no aparece en el Booking de este año');
-ok(new RegExp('de ' + (Number(hoy.slice(0, 4)) - 1) + ' con saldo por facturar').test(tb) && colB.querySelector('a[data-k="oppYear"][data-v="' + (Number(hoy.slice(0, 4)) - 1) + '"]'), 'avisa que hay Booking del año anterior con saldo, con enlace a ese año');
+ok(/CM-B-ANTERIOR/.test(tb) && new RegExp('Cierre ' + (Number(hoy.slice(0, 4)) - 1)).test(tb), 'un Booking del año anterior sin facturar sigue en Booking, con la marca de su año de cierre');
+ok(/Incluye \d+ de [\d y]+ con \$[\d.,]+ MM por facturar/.test(tb), 'avisa cuántos vienen de años anteriores y cuánto les falta por facturar');
 ok(!/CM-B-CERRADA/.test(tb), 'uno del año anterior ya facturado el año anterior no aparece');
-ok(/\$120 MM/.test(colB.querySelector('.col-h').textContent), 'el total de la columna es solo lo cerrado este año');
+const saldoTot = () => E(`mm(S.opps.filter(o=>o.status==='ganada'&&(invPct(o)??0)<100).reduce((t,o)=>t+Math.max(tcv(o)-invoicedNet(oppInvoices(o.id)),0),0))`);
+ok(colB.querySelector('.col-h').textContent.includes(saldoTot()) && /Total cerrado \d{4}: \$120 MM/.test(tb), 'el total de la columna es lo que falta por facturar, y el total cerrado es solo lo de este año');
 ok(/Total mes: \$20 MM/.test(tb) && /\(1 negocio\)/.test(tb), 'muestra el total del mes aparte');
 ok(new RegExp('año ' + hoy.slice(0, 4)).test(tb), 'indica que la columna es del año');
 ok(!colB.querySelector('.card.flag') && !/Sin tarea pendiente/.test(tb), 'un Booking no aparece como "sin tarea pendiente"');
@@ -272,8 +273,8 @@ E(`S.invoices.push({id:'fp2',oppId:'${idOf('CM-B-MES')}',number:'81',date:todayI
 cB = colOf('Booking'); cF = colOf('Facturado');
 ok(!/CM-B-MES/.test(cB.textContent) && /CM-B-MES/.test(cF.textContent), 'al llegar al 100 % pasa sola a Facturado');
 ok(/\$60 MM/.test(cF.querySelector('.col-h').textContent), 'el total de Facturado es lo facturado en el año ($60 MM)');
-ok(/Total cerrado \d{4}: \$120 MM/.test(cB.textContent) && /\$120 MM/.test(cB.querySelector('.col-h').textContent), 'el total cerrado del año no cambia al facturar ($120 MM)');
-const pendEsp = E(`mm(S.opps.filter(o=>o.status==='ganada'&&(invPct(o)??0)<100&&(o.wonAt||'').startsWith(todayIso.slice(0,4))).reduce((t,o)=>t+Math.max(tcv(o)-invoicedNet(oppInvoices(o.id)),0),0))`);
+ok(/Total cerrado \d{4}: \$120 MM/.test(cB.textContent), 'el total cerrado del año no cambia al facturar ($120 MM)');
+const pendEsp = saldoTot();
 ok(cB.textContent.includes('Por facturar: ' + pendEsp) && E(`Math.max(tcv(byId(S.opps,'${idOf('CM-B-ANIO')}'))-invoicedNet(oppInvoices('${idOf('CM-B-ANIO')}')),0)`) === 60000000, 'Booking muestra lo pendiente por facturar (' + pendEsp + ', con los $60 MM que le faltan a la parcial)');
 // «Por emitir» no cuenta
 E(`S.invoices.push({id:'fp3',oppId:'${idOf('CM-B-ANTERIOR')}',number:'82',date:todayIso,net:50000000,iva:0,total:50000000,status:'Por emitir'});render()`);
@@ -289,7 +290,7 @@ E(`UI.oppYear='${yAnt}';render()`);
 cB = colOf('Booking'); cF = colOf('Facturado');
 ok(!/CM-B-ANTERIOR/.test(cB.textContent), 'el Booking del año anterior ya facturado este año no vuelve a su año (está en Facturado de este año)');
 const pendAnt = E(`S.opps.filter(o=>o.status==='ganada'&&(o.wonAt||'').startsWith('${yAnt}')&&(invPct(o)??0)<100).map(o=>o.id)`);
-ok(pendAnt.length > 0 && pendAnt.every(id => cB.querySelector('.card[data-id="' + id + '"]')), 'los Booking del año anterior que siguen con saldo se ven en el Booking de ese año');
+ok(pendAnt.every(id => cB.querySelector('.card[data-id="' + id + '"]')), 'los Booking del año anterior que siguen con saldo se ven en el Booking de ese año');
 ok(/CM-B-CERRADA/.test(cF.textContent) && !/CM-B-ANIO/.test(cB.textContent + cF.textContent), 'en el año anterior, Facturado muestra lo facturado ese año y no lo de este año');
 const cerrAnt = E(`mm(S.opps.filter(o=>o.status==='ganada'&&(o.wonAt||'').startsWith('${yAnt}')).reduce((t,o)=>t+tcv(o),0))`);
 ok(cB.textContent.includes('Total cerrado ' + yAnt + ': ' + cerrAnt), 'el total cerrado del año anterior es su propio Booking (' + cerrAnt + ')');

@@ -900,7 +900,7 @@ function load(){try{const raw=localStorage.getItem(KEY);if(raw){S=JSON.parse(raw
    rápido y para seguir funcionando si la base no está disponible. */
 /* Revisión del CRM = número de commits en main del repo Yekill-CMM/CRM (git rev-list --count main).
    Súbela en cada cambio que se publique, junto con la fecha y la nota. */
-const CRM_REV={n:72,fecha:'2026-12-29',nota:'Oportunidades y reuniones con los campos de la planilla 2027, siete etapas y carga inicial única desde Excel'};
+const CRM_REV={n:73,fecha:'2026-12-31',nota:'Cambio de año: Booking muestra todo lo que no está facturado al 100 %, sin importar el año de cierre; el listado parte en «Vigentes»; el CRM se recarga solo al cambiar el día'};
 const PARTS=['companies','contacts','leads','opps','activities','tasks','offers','plans','audit','invoices','recepciones'];
 const DOC_LIMIT=200000;
 const STORE={mode:'conectando',db:null,uid:null,ready:false,remoteHas:false,fromLocal:false,written:{},timer:null,queue:Promise.resolve(),status:'',at:''};
@@ -1415,6 +1415,18 @@ async function opCuenta(body){let r;try{r=await api('POST','?accion=usuarios',bo
 document.addEventListener('visibilitychange',refreshFromRemote);
 // Además revisa cada minuto si hubo cambios en otro dispositivo o de Joan (solo con la pestaña visible y sin cambios por guardar)
 setInterval(refreshFromRemote,60000);
+/* Cambio de día con la pestaña abierta: la fecha de hoy se fija al abrir, así que el CRM se recarga solo. Espera si hay un
+   formulario abierto, algo escrito o elegido sin guardar, o cambios que todavía no llegan al servidor. */
+function hayEdicion(){if($('#modalLayer').innerHTML.trim())return true;
+ return[...document.querySelectorAll('input,textarea,form select')].some(e=>{if(e.id==='gsearch'||e.type==='file')return false;
+  if(e.tagName==='SELECT'){const d=[...e.options].findIndex(x=>x.defaultSelected);return e.selectedIndex!==Math.max(d,0)}
+  return e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.value!==e.defaultValue})}
+let recargarPagina=()=>location.reload();
+const puedeRecargar=()=>!STORE.timer&&!(STORE.mode==='servidor'&&hasPend())&&!hayEdicion();
+async function revisarDia(){if(iso(new Date())===todayIso||document.visibilityState!=='visible'||navigator.onLine===false||!puedeRecargar())return false;
+ await STORE.queue;if(!puedeRecargar())return false;recargarPagina();return true}
+document.addEventListener('visibilitychange',revisarDia);
+setInterval(revisarDia,60000);
 async function fileSave(filename,data){
  let d=null;if(hasUse()){try{d=await window.claude.use('downloads')}catch(e){d=null}}
  if(!d&&!hasUse()){
@@ -1431,7 +1443,7 @@ async function downloadCSV(name,rows){
  if(r==='ok')toast('Archivo descargado. Ábrelo directamente en Excel.');else if(r==='declined')toast('Descarga cancelada.');else if(r==='busy')toast('Ya hay una descarga esperando tu confirmación.');else toast('La descarga no está disponible en esta vista. Usa «Copiar para Excel».');
 }
 function cleanSeed(){const base=seed();const yo=SES.yo&&STORE.mode==='servidor'?SES.yo:null;const users=yo?S.users:[{id:'u1',name:byId(S.users,'u1')?.name||'Administrador',role:'admin',roleLabel:'Administrador'}];const uid0=yo?yo.id:'u1';S.users=users;const p=makePlan('Retail',nextMonth(),uid0);return{v:5,mode:'real',lastBackup:'',plans:[p],users,currentUser:uid0,companies:[],contacts:[],leads:[],opps:[],activities:[],tasks:[],offers:[],invoices:[],recepciones:[],config:configDefault(),audit:[],seq:{opp:0,offer:0,lead:0}}}
-const UI={repFactYear:null,repFactState:'',repConvYear:'',repTab:'opps',prGran:'semana',prPer:'',repGran:'mes',repPer:'',leadPlan:'',leadStage:'',leadGrade:'',leadView:'kanban',leadCompany:'',actCompany:'',taskCompany:'',taskKind:'',oppView:'kanban',oppYear:'',oppOwner:'',oppStatus:'abierta',oppIndustry:'',actType:'',actUser:'',compInd:'',compRel:'',taskScope:'mine',planVert:'',planSel:{},alcance:''};
+const UI={repFactYear:null,repFactState:'',repConvYear:'',repTab:'opps',prGran:'semana',prPer:'',repGran:'mes',repPer:'',leadPlan:'',leadStage:'',leadGrade:'',leadView:'kanban',leadCompany:'',actCompany:'',taskCompany:'',taskKind:'',oppView:'kanban',oppYear:'',oppOwner:'',oppStatus:'vigentes',oppIndustry:'',actType:'',actUser:'',compInd:'',compRel:'',taskScope:'mine',planVert:'',planSel:{},alcance:''};
 let CUR=null;
 
 const me=()=>byId(S.users,S.currentUser)||{id:S.currentUser,name:'',role:'ejecutivo',roleLabel:''};
@@ -2087,7 +2099,7 @@ function oppCard(o){
   <div class="c-co">${esc(cname(o.companyId))}</div><div class="c-name">${esc(o.name)}</div>
   <div class="c-row"><span class="c-amt">${mm(tcv(o))}</span><span>${o.prob}%</span></div>
   ${o.x?(()=>{const c=calcOpp(o);return `<div class="c-row"><span class="muted">${esc([o.code,o.x.vertical].filter(Boolean).join(' · '))}</span></div>${o.status==='ganada'?`<div class="c-row"><span class="muted">Aporte 2027: ${mm(c.AH||c.Z)}</span></div>`:c.Z===0&&c.X>0?`<div class="c-row"><span class="muted">No aporta a 2027 (valor ${mm(c.X)})</span></div>`:''}`})():tipoDe(o)?`<div class="c-row"><span class="muted">${esc(tipoLabel(o))}</span></div>`:''}
-  ${o.status==='ganada'?`<div class="c-row"><span>Booking ${fmtDate(o.wonAt)}${(o.wonAt||'').slice(0,4)!==todayIso.slice(0,4)&&o.wonAt?' '+o.wonAt.slice(0,4):''}</span>${(o.wonAt||'').slice(0,7)===todayIso.slice(0,7)?'<span class="b b-ok">Este mes</span>':''}</div>${(()=>{const l=oppInvoices(o.id);const p=invPct(o);return `<div class="c-row"><span>${l.length?'Facturado '+mm(invoicedNet(l)):'Sin facturar'}</span>${p!==null?`<span>${p}%</span>`:''}</div>${p!==null&&p>0&&p<100?`<div class="meter" title="Facturado ${p}% de la proyección"><i style="width:${p}%"></i></div>`:''}${p!==null&&p>=100?`<div class="c-row"><span class="muted">Última factura ${fmtDate(oppInvoices(o.id).filter(invCounts).map(x=>x.date||'').sort().pop()||'')}</span></div>`:''}<div class="c-row">${recBadge(recOf(o.id))}</div>`})()}`:`<div class="c-row"><span>${o.status==='perdida'?'Cerrada '+fmtDate(o.lostAt):'Cierre '+(o.x?x27Mes(o.x.mesCierre):fmtDate(o.closeDate))}</span><span>${o.status==='perdida'?esc(o.lossReason||''):(d||0)+' días en etapa'}</span></div>`}
+  ${o.status==='ganada'?`<div class="c-row"><span>Booking ${fmtDate(o.wonAt)}${(o.wonAt||'').slice(0,4)!==todayIso.slice(0,4)&&o.wonAt?' '+o.wonAt.slice(0,4):''}</span>${(o.wonAt||'').slice(0,7)===todayIso.slice(0,7)?'<span class="b b-ok">Este mes</span>':o.wonAt&&o.wonAt.slice(0,4)<todayIso.slice(0,4)?`<span class="b">Cierre ${o.wonAt.slice(0,4)}</span>`:''}</div>${(()=>{const l=oppInvoices(o.id);const p=invPct(o);return `<div class="c-row"><span>${l.length?'Facturado '+mm(invoicedNet(l)):'Sin facturar'}</span>${p!==null?`<span>${p}%</span>`:''}</div>${p!==null&&p>0&&p<100?`<div class="meter" title="Facturado ${p}% de la proyección"><i style="width:${p}%"></i></div>`:''}${p!==null&&p>=100?`<div class="c-row"><span class="muted">Última factura ${fmtDate(oppInvoices(o.id).filter(invCounts).map(x=>x.date||'').sort().pop()||'')}</span></div>`:''}<div class="c-row">${recBadge(recOf(o.id))}</div>`})()}`:`<div class="c-row"><span>${o.status==='perdida'?'Cerrada '+fmtDate(o.lostAt):'Cierre '+(o.x?x27Mes(o.x.mesCierre):fmtDate(o.closeDate))}</span><span>${o.status==='perdida'?esc(o.lossReason||''):(d||0)+' días en etapa'}</span></div>`}
   ${o.status==='abierta'?(()=>{const g=idleDays(o),R=plazo(o);return `<div class="c-row"><span class="b ${g>=R.risk?'b-bad':g>=R.warn?'b-warn':''}" title="Días desde la última gestión real">${g} días sin gestión</span></div>`})():''}
   <div class="c-row"><span>${esc(uname(o.ownerId))}</span>${o.currency&&o.currency!=='CLP'?`<span class="b">${o.currency}</span>`:''}</div>
   ${faltaTag(o)?`<div class="c-row">${faltaTag(o)}</div>`:''}
@@ -2110,11 +2122,12 @@ function viewOpps(){
  ${alcanceSel()}
  <select data-filter="oppIndustry" aria-label="Industria">${opt(INDUSTRIES,UI.oppIndustry,'Todas las industrias')}</select>
  ${UI.oppView==='kanban'?`<select data-filter="oppYear" aria-label="Año de Booking y facturación">${opt(kanbanYears().map(y=>[y,'Año '+y]),UI.oppYear||todayIso.slice(0,4))}</select>`:''}
- ${UI.oppView==='tabla'?`<select data-filter="oppStatus" aria-label="Estado">${opt([['abierta','Abiertas'],['ganada','Ganadas'],['perdida','Cerradas sin venta'],['','Todas']],UI.oppStatus)}</select>`:''}</div>`;
+ ${UI.oppView==='tabla'?`<select data-filter="oppStatus" aria-label="Estado">${opt([['vigentes','Vigentes (sin facturar al 100 %)'],['abierta','Abiertas'],['ganada','Ganadas'],['perdida','Cerradas sin venta'],['','Todas']],UI.oppStatus)}</select>`:''}</div>`;
  if(UI.oppView==='kanban'){
   /* Booking y Facturado por año (UI.oppYear, por defecto el año en curso).
-     Booking: solo las cerradas en el año elegido que aún no están facturadas al 100 %. Las de años anteriores con saldo
-     se ven en el Booking de su año; aquí solo se avisa cuántas son.
+     Booking: en el año en curso van todas las que no están facturadas al 100 %, sin importar el año de cierre, porque la
+     compañía solo reconoce lo facturado (Claudio, 30-12-2026). El total cerrado cuenta solo las cerradas en el año.
+     En un año anterior se ven las cerradas ese año que siguen con saldo.
      Facturado: las facturadas al 100 %, en el año de su última factura. El total de la columna es lo facturado
      en el año por fecha de factura (incluye facturas parciales de tarjetas que siguen en Booking). */
   const year=UI.oppYear||todayIso.slice(0,4),mes=todayIso.slice(0,7),esHoy=year===todayIso.slice(0,4);
@@ -2122,21 +2135,21 @@ function viewOpps(){
   const full=o=>(invPct(o)??0)>=100;
   const lastInv=o=>oppInvoices(o.id).filter(invCounts).map(x=>x.date||'').sort().pop()||'';
   const enAnio=o=>(o.wonAt||'').slice(0,4)===year;
-  const bkCards=won.filter(o=>!full(o)&&enAnio(o)).sort((a,b)=>(b.wonAt||'').localeCompare(a.wonAt||''));
+  const bkCards=won.filter(o=>!full(o)&&(esHoy||enAnio(o))).sort((a,b)=>(b.wonAt||'').localeCompare(a.wonAt||''));
   const saldo=o=>Math.max(tcv(o)-invoicedNet(oppInvoices(o.id)),0);
-  const prev=won.filter(o=>!full(o)&&(o.wonAt||'').slice(0,4)<year&&saldo(o)>0),prevYrs=[...new Set(prev.map(o=>o.wonAt.slice(0,4)))].sort();
+  const prev=bkCards.filter(o=>o.wonAt&&o.wonAt.slice(0,4)<year),prevYrs=[...new Set(prev.map(o=>o.wonAt.slice(0,4)))].sort();
   const fcCards=won.filter(o=>full(o)&&lastInv(o).startsWith(year)).sort((a,b)=>lastInv(b).localeCompare(lastInv(a)));
   const cerrado=won.filter(enAnio),delMes=esHoy?cerrado.filter(o=>(o.wonAt||'').slice(0,7)===mes):[];
   const pend=sum(bkCards,saldo);
   const facY=invoicedIn(year),facPar=sum(myInvoices().filter(x=>(x.date||'').startsWith(year)&&bkCards.some(o=>o.id===x.oppId)),x=>x.net||0);
   const col=(name,n,amt,desc,cards,drop)=>`<div class="col"${drop?` data-drop="${drop}"`:''}><div class="col-top"><div class="col-h"><h2>${esc(name)} <span class="muted">${n}</span></h2><span class="muted">${amt}</span></div><div class="muted sm" style="margin:0 4px 8px">${desc}</div></div>${cards.map(oppCard).join('')||'<div class="muted sm" style="padding:8px 4px">Sin oportunidades</div>'}</div>`;
   return head+avisoAus+avisoFuera+`<div class="kanban fija">${FUNNEL_STAGES.filter(s=>s.id!=='adjudicada').map(s=>{const cards=open.filter(o=>o.stage===s.id);return col(s.name,cards.length,mm(sum(cards,tcv)),esc(STAGE_DESC[s.id]||''),cards,s.id)}).join('')}
-  ${col(stageOf('adjudicada').name,bkCards.length,mm(sum(cerrado,tcv)),`${esc(STAGE_DESC.adjudicada)} · año ${year}<br><strong>Total cerrado ${year}: ${mm(sum(cerrado,tcv))}</strong> (${cerrado.length} ${cerrado.length===1?'negocio':'negocios'})${esHoy?`<br><strong>Total mes: ${mm(sum(delMes,tcv))}</strong> (${delMes.length} ${delMes.length===1?'negocio':'negocios'})`:''}<br>Por facturar: ${mm(pend)}${prev.length?`<br><span class="muted">${prev.length} de ${prevYrs.join(' y ')} con saldo por facturar (${mm(sum(prev,saldo))}): ${prevYrs.map(y=>`<a href="#" data-action="setUI" data-k="oppYear" data-v="${y}">ver ${y}</a>`).join(' · ')}</span>`:''}`,bkCards,'adjudicada')}
+  ${col(stageOf('adjudicada').name,bkCards.length,mm(esHoy?pend:sum(cerrado,tcv)),`${esc(STAGE_DESC.adjudicada)} · año ${year}<br><strong>Total cerrado ${year}: ${mm(sum(cerrado,tcv))}</strong> (${cerrado.length} ${cerrado.length===1?'negocio':'negocios'})${esHoy?`<br><strong>Total mes: ${mm(sum(delMes,tcv))}</strong> (${delMes.length} ${delMes.length===1?'negocio':'negocios'})`:''}<br>Por facturar: ${mm(pend)}${prev.length?`<br><span class="muted">Incluye ${prev.length} de ${prevYrs.join(' y ')} con ${mm(sum(prev,saldo))} por facturar</span>`:''}`,bkCards,'adjudicada')}
   ${col('Facturado',fcCards.length,mm(facY),`Facturadas al 100 % · año ${year}<br><strong>Total facturado ${year}: ${mm(facY)}</strong>${facPar?`<br>Incluye ${mm(facPar)} de facturas parciales de negocios que siguen en Booking`:''}<br><span class="muted">Neto de facturas emitidas y pagadas, por fecha de factura</span>`,fcCards)}
   ${CIERRES_PERDIDA.map(c=>{const cs=all.filter(o=>cierreDe(o)===c&&(o.lostAt||'').slice(0,4)===year);return col(c,cs.length,mm(sum(cs,tcv)),`${c==='Desierto'?'Cerrada sin venta: el cliente no adjudicó':'Cerrada sin venta: otro proveedor'} · año ${year}`,cs,c==='Desierto'?'desierto':'noadj')}).join('')}</div>
   ${all.some(oppMovible)?'<p class="muted sm" style="margin:8px 2px 0">Arrastra una tarjeta a otra columna para cambiarla de etapa, o usa «Mover» (en el celular). Upside, Booking y los cierres sin venta piden sus datos.</p>':''}`;
  }
- const os=UI.oppStatus?all.filter(o=>o.status===UI.oppStatus):all;
+ const os=UI.oppStatus==='vigentes'?all.filter(o=>o.status==='abierta'||(o.status==='ganada'&&(invPct(o)??0)<100)):UI.oppStatus?all.filter(o=>o.status===UI.oppStatus):all;
  return head+avisoAus+avisoFuera+`<div class="panel tbl-wrap"><table class="tbl"><thead><tr><th>Oportunidad</th><th>Empresa</th><th>Etapa</th><th class="num">Valor</th><th class="num">Prob.</th><th class="num">Ponderado</th><th>Forecast</th><th>Cierre</th><th>Próxima tarea</th><th>Responsable</th></tr></thead><tbody>
  ${os.map(o=>{const miss=o.status==='abierta'?missing(o):[];return `<tr class="click ${invClass(o)} ${faltaClass(o)}" data-action="open" data-type="opp" data-id="${o.id}"${invPct(o)!==null?` title="Facturado ${invPct(o)}% de la proyección"`:''}><td><strong>${esc(o.name)}</strong><br><span class="muted sm">${esc(o.code)}${idExcel(o)?' · '+esc(idExcel(o)):''}</span>${faltaTag(o)?' '+faltaTag(o):''}</td><td>${esc(cname(o.companyId))}</td><td>${stageBadge(o)}</td><td class="num">${mm(tcv(o))}</td><td class="num">${o.prob}%</td><td class="num">${mm(weighted(o))}</td><td>${esc(forecastCat(o))}</td><td>${fmtDate(o.closeDate)}</td><td>${(()=>{const t=o.status==='abierta'?nextTask(o):null;return t?esc(t.title)+' <span class="muted sm">'+fmtDate(t.due)+'</span>':miss.length?`<span class="b b-bad">${miss[0]==='tarea vencida'?'Tarea vencida':miss[0]==='próxima acción vencida'?'Acción vencida':'Sin tarea'}</span>`:'—'})()}</td><td>${esc(uname(o.ownerId))}</td></tr>`}).join('')}
  ${!os.length?`<tr><td colspan="10">${emptyMsg('Sin oportunidades con estos filtros.')}</td></tr>`:''}

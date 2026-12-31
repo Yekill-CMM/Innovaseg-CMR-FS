@@ -120,7 +120,7 @@ function abrir() {
   M = B.E(`JSON.parse(JSON.stringify(metasEquipo()))`);
   const sub = q => M.find(r => r.lab === 'Subgerencia ' + q) || {};
   ok(M.filter(r => r.tipo === 'persona').length === 10 && sub('Norte').mes === suma(norte) && sub('Sur').mes === suma(sur) && M.at(-1).tipo === 'gerencia' && M.at(-1).mes === suma(norte) + suma(sur), 'el gerente ve las 10 metas, el total de cada subgerencia y el de la gerencia');
-  ok(M.at(-1).lm === sub('Norte').lm + sub('Sur').lm && M.at(-1).la === sub('Norte').la + sub('Sur').la && M.at(-1).la > 0, 'la gerencia suma lo logrado por las dos subgerencias');
+  ok(M.at(-1).lm === sub('Norte').lm + sub('Sur').lm && M.at(-1).la === sub('Norte').la + sub('Sur').la && M.at(-1).la > 0 === B.E(`S.invoices.some(x=>invCounts(x)&&x.date.startsWith(todayIso.slice(0,4)))`), 'la gerencia suma lo logrado por las dos subgerencias');
   como('g1', 'eq:Norte');
   ok(B.E(`metaTarget()`) === suma(norte) && B.E(`metasEquipo().map(r=>r.lab).join()`).includes('Subgerencia Norte') && !B.E(`metasEquipo().map(r=>r.lab).join()`).includes('Sur'), 'el gerente con una subgerencia elegida ve sus metas y su total');
   // Meta del Excel de presupuesto: es de toda la gerencia; con una subgerencia elegida se usa la suma por persona
