@@ -134,6 +134,12 @@ function x27Contrato($x) {
     $adj = $n('adjMensual') * 12 + $n('adjOneShot');
     return $adj > 0 ? $adj : x27Calc($x)['X'];
 }
+// Todo lo que hay que facturar en un Booking: mensual por la duración del contrato (12 si no se sabe) más One Shot. Igual que totalFacturar en index.html
+function x27TotalFacturar($x) {
+    $x = (array) $x; $n = function ($k) use ($x) { return isset($x[$k]) && is_numeric($x[$k]) ? (float) $x[$k] : 0.0; };
+    $m = $n('duracion') ?: 12;
+    return $n('adjMensual') + $n('adjOneShot') > 0 ? $n('adjMensual') * $m + $n('adjOneShot') : x27Calc($x)['W'] * $m + $n('seOneShot');
+}
 function mailDe($k) { return !empty($k->email) ? ' <' . $k->email . '>' : ''; }
 
 function resumenAgente($actual, $ajustes) {
@@ -316,7 +322,7 @@ function resumenAgente($actual, $ajustes) {
             foreach ($opps as $o) {
                 if (empty($o->x)) continue;
                 if ($o->status === 'ganada') { $v = x27Contrato($o->x); $f = $fac[$o->id] ?? 0; $q = $x27($o);
-                    $book[] = ['codigo' => $o->code, 'nombre' => $o->name, 'empresa' => $emp($o), 'valor_contrato' => $v, 'aporte_2027' => $q['aporte_adjudicado_2027'] ?: $q['aporte_2027'], 'facturado' => $f, 'por_facturar' => max($v - $f, 0), 'fecha' => $o->wonAt ?? null]; }
+                    $book[] = ['codigo' => $o->code, 'nombre' => $o->name, 'empresa' => $emp($o), 'valor_contrato' => $v, 'aporte_2027' => $q['aporte_adjudicado_2027'] ?: $q['aporte_2027'], 'total_a_facturar' => $t = x27TotalFacturar($o->x), 'facturado' => $f, 'por_facturar' => max($t - $f, 0), 'fecha' => $o->wonAt ?? null]; }
                 elseif ($o->status === 'perdida') $perd[] = ['codigo' => $o->code, 'nombre' => $o->name, 'empresa' => $emp($o), 'cierre' => $o->cierre ?? 'No adjudicado', 'motivo' => $o->lossReason ?? '', 'fecha' => $o->lostAt ?? null];
             }
             return ['regla' => 'Las oportunidades se crean y gestionan en el CRM, con los campos de la planilla 2027. Etapas: Pipeline 10 %, Upside 30 %, Forecast 70 %, Adjudicado 90 %, Booking 100 %, No adjudicado y Desierto. Una abierta vale su aporte a la facturación 2027; un Booking, el valor del contrato. Un Booking sigue vigente hasta facturarse al 100 %, sin importar el año de cierre.',
