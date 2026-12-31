@@ -128,6 +128,18 @@ function x27Calc($x) {
     }
     return ['prob' => $prob, 'W' => $W, 'X' => $X, 'Y' => $Y, 'Z' => $Z, 'AC' => $prob === '' ? 0 : $Z * $prob, 'AH' => $AH, 'AW' => implode(' ', $faltan)];
 }
+// Valor del contrato de un Booking: lo adjudicado (12 meses más el One Shot) o, si falta, lo cotizado. Igual que valorContrato27 en index.html
+function x27Contrato($x) {
+    $x = (array) $x; $n = function ($k) use ($x) { return isset($x[$k]) && is_numeric($x[$k]) ? (float) $x[$k] : 0.0; };
+    $adj = $n('adjMensual') * 12 + $n('adjOneShot');
+    return $adj > 0 ? $adj : x27Calc($x)['X'];
+}
+// Todo lo que hay que facturar en un Booking: mensual por la duración del contrato (12 si no se sabe) más One Shot. Igual que totalFacturar en index.html
+function x27TotalFacturar($x) {
+    $x = (array) $x; $n = function ($k) use ($x) { return isset($x[$k]) && is_numeric($x[$k]) ? (float) $x[$k] : 0.0; };
+    $m = $n('duracion') ?: 12;
+    return $n('adjMensual') + $n('adjOneShot') > 0 ? $n('adjMensual') * $m + $n('adjOneShot') : x27Calc($x)['W'] * $m + $n('seOneShot');
+}
 function mailDe($k) { return !empty($k->email) ? ' <' . $k->email . '>' : ''; }
 
 function resumenAgente($actual, $ajustes) {
@@ -160,9 +172,9 @@ function resumenAgente($actual, $ajustes) {
     // Campos de la planilla 2027 que sirven al agente, con lo calculado
     $x27 = function ($o) {
         if (empty($o->x)) return null; $x = $o->x; $c = x27Calc($x); $g = function ($k) use ($x) { return isset($x->$k) ? $x->$k : ''; };
-        return ['id_excel' => $g('code') !== '' ? $g('code') : null, 'etapa' => $g('etapa'), 'vertical' => $g('vertical'), 'kam' => $g('kam'), 'tipo_venta' => $g('tipoVenta'), 'origen' => $g('origen'),
+        return ['id' => $g('code') !== '' ? $g('code') : null, 'etapa' => $g('etapa'), 'vertical' => $g('vertical'), 'kam' => $g('kam'), 'tipo_venta' => $g('tipoVenta'), 'origen' => $g('origen'),
             'mes_cierre' => substr((string) $g('mesCierre'), 0, 7), 'mes_implementacion' => substr((string) $g('mesImpl'), 0, 7), 'fecha_propuesta' => $g('fechaPropuesta'),
-            'mensual_recurrente' => $c['W'], 'one_shot' => (float) ($g('seOneShot') ?: 0), 'valor_anual' => $c['X'], 'meses_2027' => $c['Y'], 'aporte_2027' => $c['Z'], 'ponderado' => $c['AC'],
+            'mensual_recurrente' => $c['W'], 'one_shot' => (float) ($g('seOneShot') ?: 0), 'valor_anual_contrato' => $c['X'], 'meses_2027' => $c['Y'], 'aporte_2027' => $c['Z'], 'potencial_ponderado' => $c['AC'],
             'adjudicado_mensual' => (float) ($g('adjMensual') ?: 0), 'adjudicado_one_shot' => (float) ($g('adjOneShot') ?: 0), 'aporte_adjudicado_2027' => $c['AH'], 'faltan_datos' => $c['AW']];
     };
     // Tipo de negocio según las líneas con monto (igual que tipoDeX en index.html): define los plazos
@@ -302,6 +314,20 @@ function resumenAgente($actual, $ajustes) {
         'totales' => ['abiertas' => count($abiertas), 'pipeline' => array_sum(array_column(array_filter($abiertas, function ($o) { return $o['en_funnel']; }), 'valor_total')),
                       'sin_tarea_pendiente' => count(array_filter($abiertas, function ($o) { return in_array('sin tarea pendiente', $o['alertas'], true); })),
                       'prospectos_abiertos' => count($prospectos)],
+        'excel_2027' => (function () use ($d, $opps, $empresas, $x27) {
+            // Facturado = neto de facturas emitidas y pagadas. Booking con saldo sigue vigente aunque se haya cerrado en un año anterior
+            $fac = []; foreach ((array) (isset($d->invoices) ? $d->invoices : []) as $i) if (in_array($i->status ?? '', ['Emitida', 'Pagada'], true)) $fac[$i->oppId] = ($fac[$i->oppId] ?? 0) + (float) ($i->net ?? 0);
+            $emp = function ($o) use ($empresas) { return isset($empresas[$o->companyId]) ? $empresas[$o->companyId] : ''; };
+            $book = $perd = [];
+            foreach ($opps as $o) {
+                if (empty($o->x)) continue;
+                if ($o->status === 'ganada') { $v = x27Contrato($o->x); $f = $fac[$o->id] ?? 0; $q = $x27($o);
+                    $book[] = ['codigo' => $o->code, 'nombre' => $o->name, 'empresa' => $emp($o), 'valor_contrato' => $v, 'aporte_2027' => $q['aporte_adjudicado_2027'] ?: $q['aporte_2027'], 'total_a_facturar' => $t = x27TotalFacturar($o->x), 'facturado' => $f, 'por_facturar' => max($t - $f, 0), 'fecha' => $o->wonAt ?? null]; }
+                elseif ($o->status === 'perdida') $perd[] = ['codigo' => $o->code, 'nombre' => $o->name, 'empresa' => $emp($o), 'cierre' => $o->cierre ?? 'No adjudicado', 'motivo' => $o->lossReason ?? '', 'fecha' => $o->lostAt ?? null];
+            }
+            return ['regla' => 'Las oportunidades se crean y gestionan en el CRM, con los campos de la planilla 2027. Etapas: Pipeline 10 %, Upside 30 %, Forecast 70 %, Adjudicado 90 %, Booking 100 %, No adjudicado y Desierto. Una abierta vale su aporte a la facturación 2027; un Booking, el valor del contrato. Un Booking sigue vigente hasta facturarse al 100 %, sin importar el año de cierre.',
+                'booking' => $book, 'cerradas_sin_venta' => $perd];
+        })(),
         'oportunidades_abiertas' => $abiertas, 'prospectos_abiertos' => $prospectos, 'empresas_buscar_contacto' => $buscar, 'planes' => $planes, 'ofertas_vigentes' => $ofertas, 'tareas_pendientes' => $tareas,
         'empresas' => array_values(array_map(function ($c) use ($d) {
             $ks = []; foreach ((array) $d->contacts as $k) if ($k->companyId === $c->id) $ks[] = trim($k->firstName . ' ' . $k->lastName) . ($k->position ? ', ' . $k->position : '') . (!empty($k->decisionRole) ? ' (' . $k->decisionRole . ')' : '') . (operacionDe($c, isset($k->siteId) ? $k->siteId : '') !== '' ? ' · ' . operacionDe($c, $k->siteId) : '') . mailDe($k);

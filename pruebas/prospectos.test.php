@@ -105,8 +105,8 @@ $aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Minería', 'empresa' =>
 $rr = $aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'Solar Norte SpA']]);
 $mu = null; foreach ($p->companies as $c) if ($c->legalName === 'Minera Uno') $mu = $c;
 $ok(count($p->plans) === 1 && count($p->plans[0]->targets) === 2 && is_array($rr) && strpos($rr[0], 'ya estaba') !== false && $mu && $mu->industry === 'Minería', 'otra vertical va al mismo plan de la semana (la empresa queda en su vertical) y no repite empresas');
-$aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'Solar Norte SpA', 'semana' => '01-27']]);
-$w = array_values(array_filter($p->plans, function ($x) { return $x->week === '01-27'; }));
+$aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'Solar Norte SpA', 'semana' => $otra = $semHoy === '01-27' ? '02-27' : '01-27']]);   // una distinta de la actual
+$w = array_values(array_filter($p->plans, function ($x) use ($otra) { return $x->week === $otra; }));
 $ok(count($p->plans) === 2 && $w && $w[0]->month === '2027-01', 'otra semana crea su propio plan (01-27 parte el lunes 4 de enero de 2027)');
 $w53 = $aplicar($p, [['tipo' => 'plan_objetivo', 'vertical' => 'Energía', 'empresa' => 'X', 'semana' => '53-26']]);
 $p53 = array_values(array_filter($p->plans, function ($x) { return $x->week === '53-26'; }));

@@ -68,7 +68,7 @@ ok(E(`byId(S.leads,'l3').stage`) === 'Nurturing' && E(`byId(S.leads,'l3').nextAc
 console.log('5. Las reuniones mueven el prospecto (solo hacia adelante)');
 const idN = nuevo.id;
 E(`ACTIONS.quick({ent:'lead:${idN}'})`);
-enviar('form[data-form="quick"]', { type: 'Reunión', date: '2027-01-15', desc: 'Reunión con el jefe de seguridad' });
+enviar('form[data-form="quick"]', { type: 'Reunión', date: E('addDays(15)'), desc: 'Reunión con el jefe de seguridad' });
 ok(E(`byId(S.leads,'${idN}').stage`) === 'Reunión solicitada', 'una reunión agendada lo pasa a "Reunión solicitada"');
 E(`ACTIONS.quick({ent:'lead:${idN}'})`);
 enviar('form[data-form="quick"]', { type: 'Visita a terreno', date: E('todayIso'), desc: 'Recorrido por la subestación' });
@@ -165,7 +165,8 @@ ok(E(`!!byId(S.companies,'cA')`) && E(`byId(S.plans,window.__pid).targets.some(t
 E(`ACTIONS.addTargets({id:window.__pid})`);
 ok(!!doc.querySelector('form[data-form="addTargets"] [name="nvert"]'), 'al agregar empresas nuevas a mano se elige su vertical');
 E(`closeModal()`);
-E(`S.plans.push({id:'pj',name:'Plan semana 01-27',vertical:'Todas',month:'2027-01',week:'01-27',status:'Borrador',ownerId:'u1',pace:5,objective:'',service:'',subsegments:[],roles:[],valueProp:'',pains:[],questions:[],objections:[],cadence:[],goals:{},targets:[],createdAt:todayIso,porAgente:true});migrate()`);
+const otraSem = sem === '01-27' ? '02-27' : '01-27';   // nunca la semana actual: no puede haber dos planes de la misma
+E(`S.plans.push({id:'pj',name:'Plan semana ${otraSem}',vertical:'Todas',month:'2027-01',week:'${otraSem}',status:'Borrador',ownerId:'u1',pace:5,objective:'',service:'',subsegments:[],roles:[],valueProp:'',pains:[],questions:[],objections:[],cadence:[],goals:{},targets:[],createdAt:todayIso,porAgente:true});migrate()`);
 ok(E(`byId(S.plans,'pj').goals.llamadas`) === Math.ceil(E(`PLAYBOOKS._generic.goals.llamadas`) / 4) && E(`byId(S.plans,'pj').cadence.length`) > 0, 'un plan semanal creado por Joan recibe el guion y metas semanales al abrir el CRM');
 E(`const pm=makePlan('Retail','2026-10','u1');S.plans.push(pm);window.__pm=pm.id;location.hash='planes/'+pm.id;render()`);
 ok(E(`byId(S.plans,window.__pm).name`) === 'Plan Retail octubre 2026' && /octubre 2026/.test(mainT()), 'los planes mensuales antiguos se siguen viendo como antes');

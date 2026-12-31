@@ -35,6 +35,25 @@ error_reporting($er);
 $notas = []; foreach ($r['oportunidades_abiertas'] as $o) foreach ($o['ultimas_notas'] ?? [] as $x) $notas[] = $x;
 $ok((bool) array_filter($notas, function ($x) { return $x['id'] === 'A_resp' && $x['proxima_accion'] === 'Llamar por la propuesta'; }), 'el resumen trae el id y la próxima acción de las últimas notas');
 
+// Bloque «excel_2027»: Booking con su saldo y cerradas sin venta, solo de lo que ve cada cuenta
+$g = permCopia($full);
+$X = function ($id, $de, $st, $x, $m = []) use ($g) { $g->opps[] = (object) array_merge(['id' => $id, 'code' => $id, 'name' => $id, 'companyId' => 'C1', 'ownerId' => $de, 'status' => $st, 'stage' => $st === 'abierta' ? 'oferta' : 'adjudicada', 'prob' => 10, 'stageEnteredAt' => '2026-12-01', 'createdAt' => '2026-12-01', 'x' => (object) ($x + ['nombre' => $id, 'mesImpl' => '2027-01-01'])], $m); };
+$X('BK1', 'eN1', 'ganada', ['etapa' => 'Booking', 'adjMensual' => 1000000, 'adjOneShot' => 3000000], ['wonAt' => '2026-12-10']);
+$X('BK2', 'eS1', 'ganada', ['etapa' => 'Booking', 'seOneShot' => 5000000], ['wonAt' => '2026-12-11']);
+$X('PE1', 'eN1', 'perdida', ['etapa' => 'Desierto'], ['cierre' => 'Desierto', 'lossReason' => 'Precio', 'lostAt' => '2026-12-12']);
+$X('AB1', 'eN1', 'abierta', ['etapa' => 'Pipeline', 'code' => 'CM-001', 'sf' => 1000000]);
+foreach ([['F1', 'Emitida', 4000000], ['F2', 'Por emitir', 2000000], ['F3', 'Anulada', 1000000]] as $q) $g->invoices[] = (object) ['id' => $q[0], 'oppId' => 'BK1', 'status' => $q[1], 'net' => $q[2], 'date' => '2027-01-05'];
+$er = error_reporting(E_ALL & ~E_WARNING);
+$ex = function ($q) use ($g, $ctx) { return resumenAgente((object) ['data' => permVista($g, $ctx($q))], null); };
+$rN = $ex('eN1'); $rG = $ex('g1');
+error_reporting($er);
+$bk = array_column($rN['excel_2027']['booking'], null, 'codigo');
+$ok(isset($bk['BK1']) && $bk['BK1']['valor_contrato'] == 15000000 && $bk['BK1']['facturado'] == 4000000 && $bk['BK1']['por_facturar'] == 11000000, 'el resumen trae los Booking con valor del contrato, facturado (solo emitidas y pagadas) y por facturar');
+$ok(!isset($bk['BK2']) && in_array('BK2', array_column($rG['excel_2027']['booking'], 'codigo'), true), 'el Booking de otra subgerencia no le llega al ejecutivo; al gerente sí');
+$ok(in_array(['PE1', 'Desierto', 'Precio'], array_map(function ($x) { return [$x['codigo'], $x['cierre'], $x['motivo']]; }, $rN['excel_2027']['cerradas_sin_venta']), true), 'y las cerradas sin venta con su motivo');
+$ab = array_column($rN['oportunidades_abiertas'], null, 'codigo')['AB1']['excel_2027'];
+$ok($ab['id'] === 'CM-001' && $ab['valor_anual_contrato'] == 12000000 && $ab['aporte_2027'] == 12000000 && $ab['potencial_ponderado'] == 1200000, 'cada abierta usa los nombres de campos acordados para Joan');
+
 [$n, $h] = $joan('eN1', [['tipo' => 'actualizar_actividad', 'actividad' => 'A_resp', 'resultado' => 'Esperando respuesta', 'fecha_proxima_accion' => '2026-12-03']], $full);
 $a = $n ? $por($n->activities, 'A_resp') : null; $t = $n ? $por($n->tasks, 'T_resp') : null;
 $ok($a && $a->result === 'Esperando respuesta' && $a->nextActionDate === '2026-12-03', 'el autor actualiza resultado y fecha de la próxima acción' . ($n ? '' : ": $h"));
